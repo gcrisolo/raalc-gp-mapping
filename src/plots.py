@@ -42,6 +42,47 @@ def plot_maps(truth, mean, var, n, path=None, suptitle=""):
     return fig
 
 
+def plot_mission(result, n=100):
+    """Run a mission and plot paths over truth, RMSE, and each robot's map."""
+    cfg, field, paths = result["cfg"], result["field"], result["paths"]
+    M = cfg.n_robots
+    X = grid(n)
+    truth = field.value(X)
+    lo, hi = truth.min(), truth.max()
+    # matplotlib's 10 standard distinct colors
+    colors = plt.get_cmap("tab10").colors
+
+    fig, axes = plt.subplots(
+        2, M + 1, figsize=(4.3 * (M + 1), 7.5), layout="constrained"
+    )
+
+    # Left col: where robots went and how the team error fell
+    heatmap(axes[0, 0], truth, n, "true field + paths", vmin=lo, vmax=hi)
+    for i in range(M):
+        axes[0, 0].plot(
+            paths[:, i, 0], paths[:, i, 1], lw=1.2, color=colors[i], label=f"robot {i}"
+        )
+    axes[0, 0].legend(fontsize=7, loc="upper right")
+    axes[1, 0].plot(result["rmse"])
+    axes[1, 0].set(xlabel="step", ylabel="team RMSE", title="team RMSE")
+
+    # One col per M robots showing its own map (mean + uncertainty)
+    for i, gp in enumerate(result["models"]):
+        heatmap(axes[0, i + 1], gp.mean(X), n, f"robot {i} mean", vmin=lo, vmax=hi)
+        heatmap(
+            axes[1, i + 1],
+            gp.var(X),
+            n,
+            f"robot {i} variance",
+            cmap="magma",
+            vmin=0.0,
+            vmax=1.0,
+        )
+
+    fig.suptitle(f"{M} robots, {cfg.steps} steps, no communication (seed {cfg.seed})")
+    return fig
+
+
 def demo_lengthscales():
     """One field (seed 0) at three lengthscales."""
     n = 100
@@ -77,4 +118,12 @@ if __name__ == "__main__":
     Path("figures").mkdir(exist_ok=True)
     demo_lengthscales().savefig("figures/field.png", dpi=150)
     demo_gp().savefig("figures/gp_path.png", dpi=150)
-    print("wrote figures/field.png and figures/gp_path.png")
+
+    # If plots.py imports sim at top and sim.py later needs
+    # to import plots.py, that would be bad, so just
+    # do a local import here
+    from src.sim import SimConfig, run
+
+    plot_mission(run(SimConfig())).savefig("figures/mission.png", dpi=150)
+
+    print("wrote figures/field.png, figures/gp_path.png, figures/mission.png")
