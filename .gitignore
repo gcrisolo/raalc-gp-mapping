@@ -1,3 +1,5 @@
 scratch/
 .pixi/
 __pycache__/
+figures/
+results/
