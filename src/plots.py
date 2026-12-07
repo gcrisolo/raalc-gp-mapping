@@ -43,7 +43,12 @@ def plot_maps(truth, mean, var, n, path=None, suptitle=""):
 
 
 def plot_mission(result, n=100):
-    """Run a mission and plot paths over truth, RMSE, and each robot's map."""
+    """Run a mission and plot paths over truth, RMSE, and each robot's map.
+
+    Crosses on a robot's mean panel represent the sites it has received (colored by sender).
+    """
+    from src.sim import fused_map
+
     cfg, field, paths = result["cfg"], result["field"], result["paths"]
     M = cfg.n_robots
     X = grid(n)
@@ -66,20 +71,41 @@ def plot_mission(result, n=100):
     axes[1, 0].plot(result["rmse"])
     axes[1, 0].set(xlabel="step", ylabel="team RMSE", title="team RMSE")
 
-    # One col per M robots showing its own map (mean + uncertainty)
-    for i, gp in enumerate(result["models"]):
-        heatmap(axes[0, i + 1], gp.mean(X), n, f"robot {i} mean", vmin=lo, vmax=hi)
+    # One col per M robots showing its fused map and the sites it received on top
+    for j in range(M):
+        mean, var = fused_map(
+            j, X, result["models"], result["caches"], result["pooled"]
+        )
+        heatmap(axes[0, j + 1], mean, n, f"robot {j} fused mean", vmin=lo, vmax=hi)
         heatmap(
-            axes[1, i + 1],
-            gp.var(X),
+            axes[1, j + 1],
+            var,
             n,
-            f"robot {i} variance",
+            f"robot {j} fused variance",
             cmap="magma",
             vmin=0.0,
             vmax=1.0,
         )
+        # Unpacks each dict entry
+        # .items() gives (key, value) pairs where:
+        # - key is   (sender, idx)
+        # - value is (x, y, v)
+        for (sender, _), (x, _, _) in result["caches"][j].items():
+            axes[0, j + 1].plot(x[0], x[1], "x", color=colors[sender], ms=5, mew=1.5)
 
-    fig.suptitle(f"{M} robots, {cfg.steps} steps, no communication (seed {cfg.seed})")
+    fig.suptitle(
+        f"{M} robots, {cfg.steps} steps, policy: {cfg.policy} (seed {cfg.seed})"
+    )
+    return fig
+
+
+def plot_rmse_compare(results):
+    """Team RMSE over time with one curve per mission (e.g. one per policy, same seed)."""
+    fig, ax = plt.subplots(figsize=(5, 3.5), layout="constrained")
+    for r in results:
+        ax.plot(r["rmse"], label=r["cfg"].policy)
+    ax.set(xlabel="step", ylabel="team RMSE", title=f"seed {results[0]['cfg'].seed}")
+    ax.legend()
     return fig
 
 
@@ -113,7 +139,6 @@ def demo_gp():
 
 
 # Run these plot demos from repo root:  python -m src.plots
-#    -> figures/field.png and figures/gp_path.png
 if __name__ == "__main__":
     Path("figures").mkdir(exist_ok=True)
     demo_lengthscales().savefig("figures/field.png", dpi=150)
@@ -122,8 +147,12 @@ if __name__ == "__main__":
     # If plots.py imports sim at top and sim.py later needs
     # to import plots.py, that would be bad, so just
     # do a local import here
-    from src.sim import SimConfig, run
+    from src.sim import POLICIES, SimConfig, run  # local import, as in plot_mission
 
-    plot_mission(run(SimConfig())).savefig("figures/mission.png", dpi=150)
-
-    print("wrote figures/field.png, figures/gp_path.png, figures/mission.png")
+    results = [run(SimConfig(policy=p)) for p in POLICIES]
+    for r in results:
+        plot_mission(r).savefig(f"figures/mission_{r['cfg'].policy}.png", dpi=150)
+    plot_rmse_compare(results).savefig("figures/rmse_compare.png", dpi=150)
+    print(
+        "wrote figures/field.png, gp_path.png, mission_<policy>.png, rmse_compare.png"
+    )
