@@ -1,17 +1,23 @@
-"""Mission loop where robots sense, update local GPs, and plan (no communication yet)"""
+"""Mission loop where robots sense, share packets, fuse what they receive, and plan"""
 
 from dataclasses import dataclass
 
 import numpy as np
 
+from src.comms import HEADER_BYTES, Packet
 from src.fields import GPSampleField, grid
 from src.gp import ExactGP
 from src.planner import choose_goal, step_towards, voronoi_labels
+from src.sites import condition_on_sites, make_sites
+
+POLICIES = ("position_only", "full_share", "oracle")
 
 
 @dataclass
 class SimConfig:
+    policy: str = "position_only"  # one of POLICIES
     n_robots: int = 3
+    n_inducing: int = 20  # P: summary points per robot (candidate sites)
     steps: int = 150
     step_len: float = 0.04  # max dist. a robot moves per step (travel budget B)
     noise_std: float = 0.05  # sensor noise standard deviation
@@ -21,8 +27,47 @@ class SimConfig:
     seed: int = 0
 
 
+def summary_points(gp, P):
+    """Up to P of the robot's own measurement locations evenly spaced along its path.
+
+    Stand-in for inducing points until sparse model implemented.
+    """
+    # P evenly spaced positions from 0 to N-1 (rounded down to whole numbers)
+    # - np.unique(...) removes repeats, which happens early when N < P
+    take = np.unique(np.linspace(0, len(gp.X) - 1, min(P, len(gp.X))).astype(int))
+    return gp.X[take]
+
+
+def make_packet(cfg, i, t, pos, gp):
+    """Robot i's packet for round t under cfg.policy."""
+    if cfg.policy != "full_share":
+        return Packet(i, t, pos.copy())  # header only
+    idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing))
+    send = np.isfinite(v)  # uninformative points are never sent
+    return Packet(i, t, pos.copy(), idx[send], X[send], y[send], v[send])
+
+
+def cache_arrays(cache):
+    """Turn a cache {(sender, idx): (x, y, v)} into arrays X (n, 2), y (n,), v (n,)."""
+    if not cache:
+        return np.zeros((0, 2)), np.zeros(0), np.zeros(0)
+    # cache.values() is a list of (x, y, v) triples, and
+    # zip(...) regroups all x's, y's, and v's
+    X, y, v = zip(*cache.values())
+    return np.array(X), np.array(y), np.array(v)
+
+
+def fused_map(j, Xq, models, caches, pooled=None):
+    """Robot j's map at Xq - its own GP conditioned on its cached sites (or the oracle's)."""
+    if pooled is not None:
+        return pooled.mean(Xq), pooled.var(Xq)
+    # *cache_arrays(caches[j]) -> X_sites, y_sites, v_sites
+    return condition_on_sites(models[j], *cache_arrays(caches[j]), Xq)
+
+
 def run(cfg: SimConfig) -> dict:
     """Run one mission, return everything needed to plot/score results"""
+    assert cfg.policy in POLICIES, f"unknown policy {cfg.policy!r}"
     # (separate) random streams for field, start positions, and sensor noise
     field_rng, start_rng, noise_rng = [
         np.random.default_rng(s) for s in np.random.SeedSequence(cfg.seed).spawn(3)
@@ -31,11 +76,14 @@ def run(cfg: SimConfig) -> dict:
     X_test, X_plan = grid(cfg.test_grid), grid(cfg.plan_grid)
     truth = field.value(X_test)
 
-    models = [
-        ExactGP(cfg.lengthscale, 1.0, cfg.noise_std**2) for _ in range(cfg.n_robots)
-    ]
+    def new_gp():
+        return ExactGP(cfg.lengthscale, 1.0, cfg.noise_std**2)
+
+    models = [new_gp() for _ in range(cfg.n_robots)]
+    caches = [{} for _ in range(cfg.n_robots)]  # robot j's received sites
+    pooled = new_gp() if cfg.policy == "oracle" else None
     pos = start_rng.uniform(0.0, 1.0, (cfg.n_robots, 2))
-    paths, rmse = [], []
+    paths, rmse, payload, header = [], [], [], 0
 
     # Mission loop
     for t in range(cfg.steps):
@@ -45,19 +93,39 @@ def run(cfg: SimConfig) -> dict:
             # Keeps shape (1,2) instead of (2,)
             # which is what add_data expects
             gp.add_data(pos[i : i + 1], y[i : i + 1])
+        if pooled is not None:
+            pooled.add_data(pos, y)
         paths.append(pos.copy())
 
+        # Everyone broadcasts their info to everyone else (full mesh)
+        packets = [make_packet(cfg, i, t, pos[i], gp) for i, gp in enumerate(models)]
+        for pkt in packets:
+            header += HEADER_BYTES
+            for j in range(cfg.n_robots):
+                if j == pkt.sender:
+                    continue
+                for a, x, ys, vs in zip(pkt.idx, pkt.X, pkt.y, pkt.v):
+                    # If key (sender, idx) already exists, replace it.
+                    # Index-keyed cache to ensure j holds at
+                    # most n_inducing sites per neighbor
+                    # e.g. (1, 7) means robot 1's summary point 7
+                    caches[j][(pkt.sender, int(a))] = (x, ys, vs)
+        payload.append(sum(p.payload_bytes() for p in packets))
+
         # Score the team-averaged RMSE of each robot's own map
-        errors = [np.sqrt(np.mean((gp.mean(X_test) - truth) ** 2)) for gp in models]
+        errors = []
+        for j in range(cfg.n_robots):
+            mean, _ = fused_map(j, X_test, models, caches, pooled)
+            errors.append(np.sqrt(np.mean((mean - truth) ** 2)))
         rmse.append(np.mean(errors))
 
         # Each robot plans its goal and heads for its most uncertain point
         # in its Voronoi cell
         labels = voronoi_labels(X_plan, pos)
-        goals = [
-            choose_goal(i, X_plan, labels, gp.var(X_plan))
-            for i, gp in enumerate(models)
-        ]
+        goals = []
+        for j in range(cfg.n_robots):
+            _, var = fused_map(j, X_plan, models, caches, pooled)
+            goals.append(choose_goal(j, X_plan, labels, var))
         pos = np.array(
             [step_towards(pos[i], goals[i], cfg.step_len) for i in range(cfg.n_robots)]
         )
@@ -66,6 +134,10 @@ def run(cfg: SimConfig) -> dict:
         "cfg": cfg,
         "field": field,
         "models": models,
+        "caches": caches,
+        "pooled": pooled,
         "paths": np.array(paths),  # (steps, n_robots, 2)
         "rmse": np.array(rmse),  # (steps,)
+        "payload_bytes": np.array(payload),  # (steps,) whole team, per round
+        "header_bytes": header,
     }
