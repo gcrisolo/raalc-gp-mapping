@@ -244,6 +244,197 @@ def plot_slot_ablation(rows):
     return fig
 
 
+
+def plot_agent_sweep(rows):
+    """Final RMSE, AUC, and final NLPD vs. number of robots, one line per policy.
+
+    Error bars are 95% confidence intervals of the mean across seeds.
+    """
+    from src.mission_sweep import mean_ci  # local import: avoids a cycle
+
+    styles = {
+        "position_only": dict(color="gray", ls="--"),
+        "k_sites_random": dict(color="C0"),
+        "k_sites_ALC_prior": dict(color="C1"),
+        "full_share": dict(color="C3"),
+        "centralized_oracle": dict(color="gray", ls=":"),
+        # drawn last and thicker: it overlaps full_share and the oracle
+        "k_sites_ALC_path": dict(color="C2", lw=2.2, zorder=3),
+    }
+    metrics = {
+        "final RMSE": lambda r: r["rmse"][-1],
+        "AUC (mean RMSE over the mission)": lambda r: np.mean(r["rmse"]),
+        "final NLPD": lambda r: r["nlpd"][-1],
+    }
+    ms = sorted({r["cfg"]["n_robots"] for r in rows})
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4), layout="constrained")
+    for ax, (ylabel, metric) in zip(axes, metrics.items()):
+        for policy, style in styles.items():
+            points = []
+            for m in ms:
+                rs = [
+                    r
+                    for r in rows
+                    if r["cfg"]["policy"] == policy and r["cfg"]["n_robots"] == m
+                ]
+                if rs:
+                    points.append((m, *mean_ci([metric(r) for r in rs])))
+            if not points:
+                continue
+            x, y, ci = np.array(points).T
+            ax.errorbar(x, y, yerr=ci, marker="o", capsize=3, label=policy, **style)
+        ax.set(xlabel="number of robots", ylabel=ylabel, xticks=ms)
+    axes[0].legend(fontsize=7)
+    c = rows[0]["cfg"]
+    n_seeds = len({r["cfg"]["seed"] for r in rows})
+    fig.suptitle(
+        f"Team size ({n_seeds} seeds, k = {c['k']}, {c['slots']} slots, "
+        f"{c['steps']} steps per robot)"
+    )
+    return fig
+
+
+def _all_trails(ax, paths, t, lw=0.8):
+    """Draw every robot's path up to step t on ax (colored by robot)."""
+    for i in range(paths.shape[1]):
+        ax.plot(paths[: t + 1, i, 0], paths[: t + 1, i, 1], color=f"C{i}", lw=lw)
+
+
+def animate_mission(result, fps=8):
+    """Animation of a recorded mission (run(cfg, record=True)), one frame per step.
+
+    Left column: true field with every robot's path so far, and team RMSE so far.
+    Then one column per robot: its fused mean (top) with the sites it holds as
+    crosses colored by sender, and its fused variance (bottom) with every
+    robot's current position. Save with anim.save(path, writer=PillowWriter(fps)).
+    """
+    from matplotlib.animation import FuncAnimation
+
+    cfg, paths = result["cfg"], result["paths"]
+    maps, held, rmse = result["maps"], result["held_sites"], result["rmse"]
+    M, n, T = cfg.n_robots, cfg.test_grid, cfg.steps
+    truth = result["field"].value(grid(n))
+    lo, hi = truth.min(), truth.max()
+    img = dict(origin="lower", extent=(0, 1, 0, 1))
+
+    fig, axes = plt.subplots(
+        2, M + 1, figsize=(3.4 * (M + 1), 6.2), layout="constrained", squeeze=False
+    )
+    ax = axes[0, 0]
+    ax.imshow(truth.reshape(n, n), cmap="viridis", vmin=lo, vmax=hi, **img)
+    ax.set_title("true field + paths", fontsize=9)
+    trails = [ax.plot([], [], color=f"C{i}", lw=1.2)[0] for i in range(M)]
+    heads = [ax.plot([], [], "o", color=f"C{i}", mec="k", ms=5)[0] for i in range(M)]
+
+    ax = axes[1, 0]
+    (err_line,) = ax.plot([], [], color="k")
+    ax.set(xlim=(0, T), ylim=(0, 1.05 * rmse.max()), xlabel="step", ylabel="team RMSE")
+    ax.set_title("team RMSE", fontsize=9)
+
+    mean_ims, var_ims, site_marks, var_heads = [], [], [], []
+    for j in range(M):
+        ax = axes[0, j + 1]
+        mean_ims.append(
+            ax.imshow(maps[0, j, 0].reshape(n, n), cmap="viridis", vmin=lo, vmax=hi, **img)
+        )
+        ax.set_title(f"robot {j} fused mean", fontsize=9)
+        site_marks.append(
+            {
+                s: ax.plot([], [], "x", color=f"C{s}", ms=4, mew=1.2)[0]
+                for s in range(M)
+                if s != j
+            }
+        )
+        ax = axes[1, j + 1]
+        var_ims.append(
+            ax.imshow(maps[0, j, 1].reshape(n, n), cmap="magma", vmin=0.0, vmax=1.0, **img)
+        )
+        ax.set_title(f"robot {j} fused variance", fontsize=9)
+        var_heads.append(
+            [ax.plot([], [], "o", color=f"C{i}", mec="w", ms=4)[0] for i in range(M)]
+        )
+    for ax in axes.flat:
+        ax.tick_params(labelsize=7)
+    fig.colorbar(mean_ims[0], ax=axes[0, :], shrink=0.8, label="field value")
+    fig.colorbar(var_ims[0], ax=axes[1, :], shrink=0.8, label="variance")
+    title = fig.suptitle("")
+
+    def draw(t):
+        for i in range(M):
+            trails[i].set_data(paths[: t + 1, i, 0], paths[: t + 1, i, 1])
+            heads[i].set_data([paths[t, i, 0]], [paths[t, i, 1]])
+        err_line.set_data(np.arange(t + 1), rmse[: t + 1])
+        for j in range(M):
+            mean_ims[j].set_data(maps[t, j, 0].reshape(n, n))
+            var_ims[j].set_data(maps[t, j, 1].reshape(n, n))
+            X, senders = held[t][j]
+            for s, mark in site_marks[j].items():
+                mark.set_data(X[senders == s, 0], X[senders == s, 1])
+            for i in range(M):
+                var_heads[j][i].set_data([paths[t, i, 0]], [paths[t, i, 1]])
+        title.set_text(
+            f"{cfg.policy}  (k = {cfg.k}, {cfg.slots} slots, seed {cfg.seed})   "
+            f"step {t + 1}/{T}   team RMSE {rmse[t]:.3f}"
+        )
+
+    return FuncAnimation(fig, draw, frames=T, interval=1000 / fps)
+
+
+def plot_filmstrip(results, quantity="var", robot=0, steps=None):
+    """One robot's fused mean or variance at a few steps, one row per mission.
+
+    results come from run(cfg, record=True), typically one per policy on the
+    same seed (so the true field is the same in every row). Every robot's path
+    so far is drawn on each panel, so you can see whether `robot` knows about
+    the places its teammates have been. quantity is "mean" or "var"; for
+    "mean" the true field is added as the last column.
+    """
+    cfg0 = results[0]["cfg"]
+    T, n = cfg0.steps, cfg0.test_grid
+    if steps is None:
+        steps = (T // 6, T // 3, 2 * T // 3, T)
+    q = 0 if quantity == "mean" else 1
+    truth = results[0]["field"].value(grid(n))
+    lo, hi = truth.min(), truth.max()
+    cols = len(steps) + (quantity == "mean")
+    fig, axes = plt.subplots(
+        len(results),
+        cols,
+        figsize=(2.2 * cols + 1.0, 2.2 * len(results)),
+        layout="constrained",
+        squeeze=False,
+    )
+    style = (
+        dict(cmap="viridis", vmin=lo, vmax=hi)
+        if quantity == "mean"
+        else dict(cmap="magma", vmin=0.0, vmax=1.0)
+    )
+    img = dict(origin="lower", extent=(0, 1, 0, 1))
+    for row, res in enumerate(results):
+        for col, s in enumerate(steps):
+            ax = axes[row, col]
+            im = ax.imshow(res["maps"][s - 1, robot, q].reshape(n, n), **style, **img)
+            _all_trails(ax, res["paths"], s - 1)
+            if row == 0:
+                ax.set_title(f"step {s}", fontsize=9)
+        if quantity == "mean":
+            ax = axes[row, -1]
+            ax.imshow(truth.reshape(n, n), **style, **img)
+            _all_trails(ax, res["paths"], T - 1)
+            if row == 0:
+                ax.set_title("true field", fontsize=9)
+        axes[row, 0].set_ylabel(res["cfg"].policy, fontsize=8)
+    for ax in axes.flat:
+        ax.set_xticks([])
+        ax.set_yticks([])
+    fig.colorbar(im, ax=axes, shrink=0.5, label="field value" if q == 0 else "variance")
+    name = "mean" if q == 0 else "variance"
+    fig.suptitle(
+        f"robot {robot}'s fused {name} over time "
+        f"(k = {cfg0.k}, {cfg0.slots} slots, seed {cfg0.seed}); lines = all robots' paths"
+    )
+    return fig
+
 def demo_lengthscales():
     """One field (seed 0) at three lengthscales."""
     n = 100

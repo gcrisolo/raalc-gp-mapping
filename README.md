@@ -32,6 +32,20 @@ stable-vs-moving slot comparison, and saves:
 - `figures/rate_distortion.png`: map error vs. bytes per robot per round (default slot mode)
 - `figures/slot_ablation.png`: final RMSE and NLPD vs. bytes, moving vs. stable slots
 
+Team-size sweep (2, 3, 4, 6, 8 robots x all policies at k = 3, 10 seeds):
+```bash
+python -m src.agent_sweep
+```
+Writes `results/agent_sweep.json`, prints per-team-size tables and paired tests, and saves `figures/agent_sweep.png`.
+
+Fused maps over time (every policy, seed 0, k = 3):
+```bash
+python -m src.animate
+```
+Writes `figures/anim_<policy>.gif` (one frame per step: paths, team RMSE, each robot's fused mean
+with the sites it holds, and its fused variance) and `figures/filmstrip_mean.png` /
+`figures/filmstrip_var.png` (robot 0's map at a few steps, one row per policy).
+
 ## Slots
 A site's slot id says which of the sender's summary points it describes; a receiver keeps one
 site per (sender, slot) and a newer one replaces the older. `SimConfig.slots` picks the summary points:
@@ -55,3 +69,5 @@ density of a fresh noisy reading, which also checks that the variance is honest;
 | `sim.py` | `SimConfig` and `run`: sense → share → fuse → score (RMSE, NLPD) → plan; summary points (slots) |
 | `plots.py` | All figures; `python -m src.plots` runs the demos |
 | `mission_sweep.py` | Runs every policy/k/seed/slot-mode combo in parallel; summary table and rate-distortion data |
+| `agent_sweep.py` | Every policy at k = 3 for several team sizes; tables, paired tests, and figure |
+| `animate.py` | Records one mission per policy; GIFs and filmstrips of the fused mean and variance |

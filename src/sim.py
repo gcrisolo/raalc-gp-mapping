@@ -106,8 +106,12 @@ def fused_map(j, Xq, models, caches, pooled=None):
     return condition_on_sites(models[j], *cache_arrays(caches[j]), Xq)
 
 
-def run(cfg: SimConfig) -> dict:
-    """Run one mission, return everything needed to plot/score results"""
+def run(cfg: SimConfig, record: bool = False) -> dict:
+    """Run one mission, return everything needed to plot/score results.
+
+    record=True also keeps every robot's fused map on the test grid and the
+    sites it holds at every step (for animations).
+    """
     assert cfg.policy in POLICIES, f"unknown policy {cfg.policy!r}"
     assert cfg.slots in SLOT_MODES, f"unknown slot mode {cfg.slots!r}"
     # Slot ids travel as uint8 (comms.SITE_BYTES), and stable slots use one per reading
@@ -132,6 +136,7 @@ def run(cfg: SimConfig) -> dict:
     pooled = new_gp() if POLICIES[cfg.policy].centralized else None
     pos = start_rng.uniform(0.0, 1.0, (cfg.n_robots, 2))
     paths, rmse, nlpd, payload, header = [], [], [], [], 0
+    maps, held = [], []  # only filled when record=True
 
     # Mission loop
     for t in range(cfg.steps):
@@ -179,13 +184,26 @@ def run(cfg: SimConfig) -> dict:
         payload.append(sum(p.payload_bytes() for p in packets))
 
         # Score the team-averaged RMSE and NLPD of each robot's own map
-        errors, nlpds = [], []
+        errors, nlpds, step_maps = [], [], []
         for j in range(cfg.n_robots):
             mean, var = fused_map(j, X_test, models, caches, pooled)
             errors.append(np.sqrt(np.mean((mean - truth) ** 2)))
             nlpds.append(expected_nlpd(mean, var, truth, cfg.noise_std**2))
+            step_maps.append((mean, var))
         rmse.append(np.mean(errors))
         nlpd.append(np.mean(nlpds))
+        if record:
+            maps.append(step_maps)
+            # Per robot: locations (n, 2) and senders (n,) of the sites it holds
+            held.append(
+                [
+                    (
+                        np.array([x for x, _, _ in c.values()]).reshape(-1, 2),
+                        np.array([s for s, _ in c], dtype=int),
+                    )
+                    for c in caches
+                ]
+            )
 
         # Each robot plans its goal and heads for its most uncertain point
         # in its Voronoi cell
@@ -209,4 +227,8 @@ def run(cfg: SimConfig) -> dict:
         "nlpd": np.array(nlpd),  # (steps,) team-averaged, see expected_nlpd
         "payload_bytes": np.array(payload),  # (steps,) whole team, per round
         "header_bytes": header,
+        # record=True only: (steps, n_robots, 2, n_test) with [:, :, 0] mean, [:, :, 1] var
+        "maps": np.array(maps) if record else None,
+        # record=True only: held[t][j] = (site locations, senders) robot j holds after step t
+        "held_sites": held if record else None,
     }
