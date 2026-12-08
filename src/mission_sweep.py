@@ -16,7 +16,7 @@ from tqdm import tqdm
 
 from src.sim import SimConfig, run
 
-FIXED_POLICIES = ("position_only", "full_share", "oracle")  # these policies don't use k
+FIXED_POLICIES = ("position_only", "full_share", "centralized_oracle")  # these policies don't use k
 K_POLICIES = (
     "k_sites_random",
     "k_sites_ALC_prior",

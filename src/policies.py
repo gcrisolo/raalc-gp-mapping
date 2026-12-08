@@ -101,7 +101,7 @@ POLICIES = {
     "k_sites_ALC_prior": Policy(alc_prior),
     "k_sites_ALC_path": Policy(alc_path),
     "full_share": Policy(send_all),
-    "oracle": Policy(send_none, centralized=True),
+    "centralized_oracle": Policy(send_none, centralized=True),
 }
 
 

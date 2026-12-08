@@ -71,7 +71,7 @@ def cache_arrays(cache):
 
 
 def fused_map(j, Xq, models, caches, pooled=None):
-    """Robot j's map at Xq - its own GP conditioned on its cached sites (or the oracle's)."""
+    """Robot j's map at Xq - its own GP conditioned on its cached sites (or the centralized oracle's)."""
     if pooled is not None:
         return pooled.mean(Xq), pooled.var(Xq)
     # *cache_arrays(caches[j]) -> X_sites, y_sites, v_sites
