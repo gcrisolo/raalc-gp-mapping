@@ -14,9 +14,14 @@ from pathlib import Path
 import numpy as np
 from tqdm import tqdm
 
+from src.plots import plot_rate_distortion
 from src.sim import SimConfig, run
 
-FIXED_POLICIES = ("position_only", "full_share", "centralized_oracle")  # these policies don't use k
+FIXED_POLICIES = (
+    "position_only",
+    "full_share",
+    "centralized_oracle",
+)  # these policies don't use k
 K_POLICIES = (
     "k_sites_random",
     "k_sites_ALC_prior",
@@ -88,5 +93,7 @@ if __name__ == "__main__":
     Path("results").mkdir(exist_ok=True)
     out = Path("results/sweep.json")
     out.write_text(json.dumps(rows))
+    Path("figures").mkdir(exist_ok=True)
+    plot_rate_distortion(rows).savefig("figures/rate_distortion.png", dpi=150)
     print(f"Ran {len(rows)} missions in {time.time() - t0:.0f} s -> {out}")
     print_table(rows)

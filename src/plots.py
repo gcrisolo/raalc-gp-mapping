@@ -108,6 +108,64 @@ def plot_rmse_compare(results):
     return fig
 
 
+def plot_rate_distortion(rows):
+    """Map error vs. payload bytes per robot per round
+
+    x-axis is the average payload bytes each robot broadcasts per round,
+    where more sites per packet means larger k means that shows up further to the right.
+    y-axis is map error (RMSE vs true field), where lower is better.
+
+    There are two panels:
+    - Left panel (AUC): error avged. over whole mission
+    - Right panel: final step error
+
+    Error bars are 95% confidence intervals of the mean across the 10 seeds.
+
+    Two gray lines are the bounds:
+    - position_only (dashed): nothing is shared (worst-case)
+    - centralized_oracle: optimal solution (best-case)
+    """
+    from src.mission_sweep import K_POLICIES, mean_ci  # local import: avoids a cycle
+
+    def select(policy, k=None):
+        return [
+            r
+            for r in rows
+            if r["cfg"]["policy"] == policy and (k is None or r["cfg"]["k"] == k)
+        ]
+
+    metrics = {
+        "AUC (mean RMSE over the mission)": lambda r: np.mean(r["rmse"]),
+        "final RMSE": lambda r: r["rmse"][-1],
+    }
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    for ax, (ylabel, metric) in zip(axes, metrics.items()):
+        for n, policy in enumerate(K_POLICIES):
+            ks = sorted({r["cfg"]["k"] for r in select(policy)})
+            points = []
+            for k in ks:
+                rs = select(policy, k)
+                b = np.mean([r["bytes_per_robot"] for r in rs])
+                points.append((b, *mean_ci([metric(r) for r in rs])))
+            b, m, ci = np.array(points).T
+            ax.errorbar(
+                b, m, yerr=ci, marker="o", capsize=3, color=f"C{n}", label=policy
+            )
+        rs = select("full_share")
+        b = np.mean([r["bytes_per_robot"] for r in rs])
+        m, ci = mean_ci([metric(r) for r in rs])
+        ax.errorbar(
+            b, m, yerr=ci, marker="s", capsize=3, color="C3", label="full_share"
+        )
+        for policy, ls in (("position_only", "--"), ("centralized_oracle", ":")):
+            m, _ = mean_ci([metric(r) for r in select(policy)])
+            ax.axhline(m, color="gray", ls=ls, label=policy)
+        ax.set(xlabel="payload bytes per robot per round", ylabel=ylabel)
+    axes[0].legend(fontsize=7)
+    fig.suptitle(f"Rate-distortion ({len(select('full_share'))} seeds)")
+    return fig
+
+
 def demo_lengthscales():
     """One field (seed 0) at three lengthscales."""
     n = 100
