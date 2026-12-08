@@ -4,7 +4,7 @@ Run from repo root via `python -m src.agent_sweep`
 - outputs go in results/agent_sweep.json, figures/agent_sweep.png, and printed tables
 
 Each robot still flies cfg.steps steps, so a bigger team takes more readings in
-total. Payload per robot per round is unchanged (k sites), but each broadcast
+total. Payload per robot per broadcast is unchanged (k sites), but each broadcast
 reaches more neighbors, and ALC_path sums its gain over all of them.
 """
 

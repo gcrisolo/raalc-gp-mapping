@@ -29,7 +29,7 @@ python -m src.mission_sweep
 ```
 Writes `results/sweep.json`, prints a summary table (final RMSE, AUC, final NLPD) and a paired
 stable-vs-moving slot comparison, and saves:
-- `figures/rate_distortion.png`: map error vs. bytes per robot per round (default slot mode)
+- `figures/rate_distortion.png`: map error vs. bytes per robot per step (default slot mode)
 - `figures/slot_ablation.png`: final RMSE and NLPD vs. bytes, moving vs. stable slots
 
 Team-size sweep (2, 3, 4, 6, 8 robots x all policies at k = 3, 10 seeds):
@@ -53,6 +53,14 @@ python -m src.slot_updates
 Writes `figures/slot_updates_stable.png` and `figures/slot_updates_moving.png`: one row per policy,
 one column per sender, and a dot at (step, slot) when the sender sent that slot, so every receiver
 replaced its site there. Hollow dots fill a slot for the first time; filled dots overwrite one.
+
+## Rate limit
+Robots only talk every `SimConfig.comm_every` steps (default 10): at the end of steps 10, 20, ...,
+every robot broadcasts one packet (header + its policy's sites) to every other robot. On the other
+steps nothing is sent, not even the header, so each robot plans its Voronoi cell from the last
+position it heard from each teammate. `comm_every = 1` is the original talk-every-step setup.
+`centralized_oracle` is the no-limits bound and ignores the rate limit. Bytes are reported per
+robot per step, with silent steps counted as 0.
 
 ## Slots
 A site's slot id says which of the sender's summary points it describes; a receiver keeps one

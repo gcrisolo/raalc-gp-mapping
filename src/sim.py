@@ -19,6 +19,9 @@ class SimConfig:
     slots: str = "stable"  # "stable" or "moving" (see summary_points)
     n_inducing: int = 20  # P: summary points per robot ("moving" slots only)
     k: int = 3  # num of sites per packet for k-limited policies (17 bytes per site)
+    # Rate limit: robots only talk at the end of steps x, 2x, 3x, ... (1 = every step).
+    # On the other steps nothing is sent, not even the header.
+    comm_every: int = 10
     steps: int = 60  # Reduced from 150 -> 60 to add time pressure (increase difficulty)
     step_len: float = 0.04  # max dist. a robot moves per step (travel budget B)
     noise_std: float = 0.05  # sensor noise standard deviation
@@ -68,7 +71,7 @@ def expected_nlpd(mean, var, truth, noise_var):
 
 
 def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
-    """Robot i's packet for round t: its header plus the sites cfg.policy picks."""
+    """Robot i's packet at step t: its header plus the sites cfg.policy picks."""
     idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing, cfg.slots))
     cand = np.flatnonzero(np.isfinite(v))  # uninformative points are never sent
     view = SenderView(
@@ -86,6 +89,18 @@ def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
     pick = POLICIES[cfg.policy].select(view, cfg.k)
     send = np.sort(cand[pick])  # back to slot order
     return Packet(i, t, pos.copy(), idx[send], X[send], y[send], v[send])
+
+
+def known_positions(j, pos, pos_log):
+    """Where robot j thinks the team is (M, 2): its own position, and for each
+    teammate the last position it heard. A teammate never heard from is at inf,
+    so it owns no Voronoi cell (voronoi_labels never picks it)."""
+    known = np.full_like(pos, np.inf)
+    known[j] = pos[j]
+    for i, heard in enumerate(pos_log[j]):
+        if i != j and heard:
+            known[i] = heard[-1]
+    return known
 
 
 def cache_arrays(cache):
@@ -116,6 +131,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
     assert cfg.slots in SLOT_MODES, f"unknown slot mode {cfg.slots!r}"
     # Slot ids travel as uint8 (comms.SITE_BYTES), and stable slots use one per reading
     assert cfg.slots != "stable" or cfg.steps <= 256, "stable slots need steps <= 256"
+    assert cfg.comm_every >= 1, "comm_every must be at least 1"
     # (separate) random streams for field, start positions, and sensor noise
     field_rng, start_rng, noise_rng, packet_rng = [
         np.random.default_rng(s) for s in np.random.SeedSequence(cfg.seed).spawn(4)
@@ -150,7 +166,9 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
             pooled.add_data(pos, y)
         paths.append(pos.copy())
 
-        # Everyone broadcasts their info to everyone else (full mesh)
+        # On talk steps everyone broadcasts to everyone else (full mesh). The
+        # centralized oracle is the no-limits bound, so it ignores comm_every.
+        talk = pooled is not None or (t + 1) % cfg.comm_every == 0
         packets = [
             make_packet(
                 cfg,
@@ -165,6 +183,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
                 packet_rng,
             )
             for i, gp in enumerate(models)
+            if talk
         ]
         for pkt in packets:
             header += HEADER_BYTES
@@ -205,13 +224,17 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
                 ]
             )
             # Per sender: the slot ids it sent (every other robot replaced those sites)
-            sent_slots.append([pkt.idx.copy() for pkt in packets])
+            sent_slots.append(
+                [pkt.idx.copy() for pkt in packets]
+                if talk
+                else [np.zeros(0, dtype=int) for _ in range(cfg.n_robots)]
+            )
 
         # Each robot plans its goal and heads for its most uncertain point
-        # in its Voronoi cell
-        labels = voronoi_labels(X_plan, pos)
+        # in its Voronoi cell, built from where it last heard its teammates
         goals = []
         for j in range(cfg.n_robots):
+            labels = voronoi_labels(X_plan, known_positions(j, pos, pos_log))
             _, var = fused_map(j, X_plan, models, caches, pooled)
             goals.append(choose_goal(j, X_plan, labels, var))
         pos = np.array(
@@ -227,7 +250,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
         "paths": np.array(paths),  # (steps, n_robots, 2)
         "rmse": np.array(rmse),  # (steps,)
         "nlpd": np.array(nlpd),  # (steps,) team-averaged, see expected_nlpd
-        "payload_bytes": np.array(payload),  # (steps,) whole team, per round
+        "payload_bytes": np.array(payload),  # (steps,) whole team, 0 on silent steps
         "header_bytes": header,
         # record=True only: (steps, n_robots, 2, n_test) with [:, :, 0] mean, [:, :, 1] var
         "maps": np.array(maps) if record else None,

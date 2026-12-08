@@ -17,7 +17,8 @@ SITE_BYTES = (
 class Packet:
     """One radio frame from one robot.
 
-    Header (sender, rnd, pos) is always sent, also telling the receiver where the sender is.
+    Header (sender, rnd, pos) is sent with every packet, telling the receiver where the sender is.
+    rnd is the step the packet was sent at (robots only talk every SimConfig.comm_every steps).
     Packet carries k likelihood sites, each a tuple (index, x, y, y~, v~) at 17B
      - Site j is idx[j], X[j], y[j], v[j]
      - Position-only packet has k = 0

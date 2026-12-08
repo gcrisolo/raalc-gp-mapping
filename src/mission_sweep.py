@@ -82,7 +82,7 @@ def print_table(rows):
         groups.setdefault(group_key(r["cfg"]), []).append(r)
 
     print(
-        f"{'slots':6} {'policy':20} {'k':>2} {'B/robot/round':>13} "
+        f"{'slots':6} {'policy':20} {'k':>2} {'B/robot/step':>13} "
         f"{'final RMSE':>16} {'AUC':>16} {'final NLPD':>17}"
     )
     for (slots, policy, k), rs in groups.items():

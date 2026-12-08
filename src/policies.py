@@ -53,7 +53,7 @@ def send_none(s, k):
 
 
 def send_all(s, k):
-    """Every informative candidate, every round (ignores k)."""
+    """Every informative candidate, in every packet (ignores k)."""
     return np.arange(s.n)
 
 

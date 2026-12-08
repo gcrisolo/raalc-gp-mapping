@@ -98,22 +98,30 @@ def plot_mission(result, n=100):
     return fig
 
 
+def _talk_note(cfg):
+    """'talk every x steps' for a SimConfig or its asdict (missing = every step)."""
+    x = cfg.get("comm_every", 1) if isinstance(cfg, dict) else cfg.comm_every
+    return "talk every step" if x == 1 else f"talk every {x} steps"
+
+
 def plot_rmse_compare(results):
     """Team RMSE over time with one curve per mission (e.g. one per policy, same seed)."""
     fig, ax = plt.subplots(figsize=(5, 3.5), layout="constrained")
     for r in results:
         ax.plot(r["rmse"], label=r["cfg"].policy)
-    ax.set(xlabel="step", ylabel="team RMSE", title=f"seed {results[0]['cfg'].seed}")
+    cfg = results[0]["cfg"]
+    ax.set(xlabel="step", ylabel="team RMSE", title=f"seed {cfg.seed}, {_talk_note(cfg)}")
     ax.legend()
     return fig
 
 
 def plot_rate_distortion(rows, slots=None):
-    """Map error vs. payload bytes per robot per round
+    """Map error vs. payload bytes per robot per step
 
     slots (optional) keeps only the missions run with that slot mode.
 
-    x-axis is the average payload bytes each robot broadcasts per round,
+    x-axis is the average payload bytes each robot broadcasts per step (silent
+    steps count as 0 under the comm_every rate limit),
     where more sites per packet means larger k means that shows up further to the right.
     y-axis is map error (RMSE vs true field), where lower is better.
 
@@ -165,10 +173,13 @@ def plot_rate_distortion(rows, slots=None):
         for policy, ls in (("position_only", "--"), ("centralized_oracle", ":")):
             m, _ = mean_ci([metric(r) for r in select(policy)])
             ax.axhline(m, color="gray", ls=ls, label=policy)
-        ax.set(xlabel="payload bytes per robot per round", ylabel=ylabel)
+        ax.set(xlabel="payload bytes per robot per step", ylabel=ylabel)
     axes[0].legend(fontsize=7)
     mode = "" if slots is None else f", {slots} slots"
-    fig.suptitle(f"Rate-distortion ({len(select('full_share'))} seeds{mode})")
+    fig.suptitle(
+        f"Rate-distortion ({len(select('full_share'))} seeds{mode}, "
+        f"{_talk_note(rows[0]['cfg'])})"
+    )
     return fig
 
 
@@ -235,12 +246,17 @@ def plot_slot_ablation(rows):
         for policy, ls in (("position_only", "--"), ("centralized_oracle", ":")):
             m, _ = mean_ci([metric(r) for r in select("stable", policy)])
             ax.axhline(m, color="gray", ls=ls, label=policy)
-        ax.set(xscale="log", xlabel="payload bytes per robot per round (log)", ylabel=ylabel)
-        ax.set_xticks([10, 20, 50, 100, 200, 500], labels=["10", "20", "50", "100", "200", "500"])
+        ax.set(xscale="log", xlabel="payload bytes per robot per step (log)", ylabel=ylabel)
+        lo, hi = ax.get_xlim()
+        ticks = [t for t in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if lo <= t <= hi]
+        ax.set_xticks(ticks, labels=[str(t) for t in ticks])
         ax.xaxis.set_minor_formatter(plt.NullFormatter())
     axes[1].legend(fontsize=7, ncol=1, loc="upper left", bbox_to_anchor=(1.01, 1.0))
     n_seeds = len(select("stable", "full_share"))
-    fig.suptitle(f"Slot identity ablation ({n_seeds} seeds): moving (dashed) vs stable (solid)")
+    fig.suptitle(
+        f"Slot identity ablation ({n_seeds} seeds, {_talk_note(rows[0]['cfg'])}): "
+        "moving (dashed) vs stable (solid)"
+    )
     return fig
 
 
@@ -289,7 +305,7 @@ def plot_agent_sweep(rows):
     n_seeds = len({r["cfg"]["seed"] for r in rows})
     fig.suptitle(
         f"Team size ({n_seeds} seeds, k = {c['k']}, {c['slots']} slots, "
-        f"{c['steps']} steps per robot)"
+        f"{c['steps']} steps per robot, {_talk_note(c)})"
     )
     return fig
 
@@ -373,7 +389,8 @@ def animate_mission(result, fps=8):
             for i in range(M):
                 var_heads[j][i].set_data([paths[t, i, 0]], [paths[t, i, 1]])
         title.set_text(
-            f"{cfg.policy}  (k = {cfg.k}, {cfg.slots} slots, seed {cfg.seed})   "
+            f"{cfg.policy}  (k = {cfg.k}, {cfg.slots} slots, seed {cfg.seed}, "
+            f"{_talk_note(cfg)})   "
             f"step {t + 1}/{T}   team RMSE {rmse[t]:.3f}"
         )
 
@@ -431,7 +448,8 @@ def plot_filmstrip(results, quantity="var", robot=0, steps=None):
     name = "mean" if q == 0 else "variance"
     fig.suptitle(
         f"robot {robot}'s fused {name} over time "
-        f"(k = {cfg0.k}, {cfg0.slots} slots, seed {cfg0.seed}); lines = all robots' paths"
+        f"(k = {cfg0.k}, {cfg0.slots} slots, seed {cfg0.seed}, {_talk_note(cfg0)}); "
+        "lines = all robots' paths"
     )
     return fig
 
@@ -501,7 +519,7 @@ def plot_slot_updates(results):
     fig.legend(handles=handles, loc="outside lower center", ncols=3, fontsize=8)
     fig.suptitle(
         f"Slots updated at receivers each step (k = {cfg0.k}, {cfg0.slots} slots, "
-        f"seed {cfg0.seed}, {M} robots, full mesh)"
+        f"seed {cfg0.seed}, {M} robots, full mesh, {_talk_note(cfg0)})"
     )
     return fig
 
