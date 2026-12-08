@@ -16,7 +16,8 @@ from src.sites import condition_on_sites, make_sites
 class SimConfig:
     policy: str = "position_only"  # one of POLICIES
     n_robots: int = 3
-    n_inducing: int = 20  # P: summary points per robot (candidate sites)
+    slots: str = "stable"  # "stable" or "moving" (see summary_points)
+    n_inducing: int = 20  # P: summary points per robot ("moving" slots only)
     k: int = 3  # num of sites per packet for k-limited policies (17 bytes per site)
     steps: int = 60  # Reduced from 150 -> 60 to add time pressure (increase difficulty)
     step_len: float = 0.04  # max dist. a robot moves per step (travel budget B)
@@ -28,20 +29,47 @@ class SimConfig:
     seed: int = 0
 
 
-def summary_points(gp, P):
-    """Up to P of the robot's own measurement locations evenly spaced along its path.
+SLOT_MODES = ("moving", "stable")
+
+
+def summary_points(gp, P, slots="moving"):
+    """Candidate site locations in slot order (row j is slot j).
 
     Stand-in for inducing points until sparse model implemented.
+    - "moving": up to P of the robot's readings, evenly spaced along its path.
+      As the path grows the spacing changes, so slot j drifts along the path,
+      and a newer site in slot j overwrites a receiver's older site somewhere
+      else (the receiver loses what the old site told it).
+    - "stable": every reading the robot has taken, and slot j is reading j
+      forever (P is ignored). Re-sending a slot refreshes a site at the same
+      place, so replacing the cached site never loses or double-counts data.
     """
+    if slots == "stable":
+        return gp.X
     # P evenly spaced positions from 0 to N-1 (rounded down to whole numbers)
     # - np.unique(...) removes repeats, which happens early when N < P
     take = np.unique(np.linspace(0, len(gp.X) - 1, min(P, len(gp.X))).astype(int))
     return gp.X[take]
 
 
+def expected_nlpd(mean, var, truth, noise_var):
+    """Mean negative log predictive density of a fresh noisy reading at each test point.
+
+    The predictive for a reading y* = f + e is N(mean, var + noise_var). Averaging
+    -log p(y*) over the reading noise e gives, per point,
+        0.5 * log(2 pi s2) + ((truth - mean)^2 + noise_var) / (2 s2),  s2 = var + noise_var.
+    Lower is better. Unlike RMSE it also punishes a variance that is too small
+    (overconfident) or too large (underconfident) for the actual error.
+    """
+    s2 = var + noise_var
+    return float(
+        np.mean(0.5 * np.log(2 * np.pi * s2) + ((truth - mean) ** 2 + noise_var) / (2 * s2))
+    )
+
+
 def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
     """Robot i's packet for round t: its header plus the sites cfg.policy picks."""
-    idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing))
+    idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing, cfg.slots))
     cand = np.flatnonzero(np.isfinite(v))  # uninformative points are never sent
     view = SenderView(
         i=i,
@@ -81,6 +109,9 @@ def fused_map(j, Xq, models, caches, pooled=None):
 def run(cfg: SimConfig) -> dict:
     """Run one mission, return everything needed to plot/score results"""
     assert cfg.policy in POLICIES, f"unknown policy {cfg.policy!r}"
+    assert cfg.slots in SLOT_MODES, f"unknown slot mode {cfg.slots!r}"
+    # Slot ids travel as uint8 (comms.SITE_BYTES), and stable slots use one per reading
+    assert cfg.slots != "stable" or cfg.steps <= 256, "stable slots need steps <= 256"
     # (separate) random streams for field, start positions, and sensor noise
     field_rng, start_rng, noise_rng, packet_rng = [
         np.random.default_rng(s) for s in np.random.SeedSequence(cfg.seed).spawn(4)
@@ -100,7 +131,7 @@ def run(cfg: SimConfig) -> dict:
     sent = [{} for _ in range(cfg.n_robots)]
     pooled = new_gp() if POLICIES[cfg.policy].centralized else None
     pos = start_rng.uniform(0.0, 1.0, (cfg.n_robots, 2))
-    paths, rmse, payload, header = [], [], [], 0
+    paths, rmse, nlpd, payload, header = [], [], [], [], 0
 
     # Mission loop
     for t in range(cfg.steps):
@@ -140,18 +171,21 @@ def run(cfg: SimConfig) -> dict:
                 pos_log[j][pkt.sender].append(pkt.pos)
                 for a, x, ys, vs in zip(pkt.idx, pkt.X, pkt.y, pkt.v):
                     # If key (sender, idx) already exists, replace it.
-                    # Index-keyed cache to ensure j holds at
-                    # most n_inducing sites per neighbor
-                    # e.g. (1, 7) means robot 1's summary point 7
+                    # Index-keyed cache: j holds at most one site per
+                    # neighbor slot (n_inducing for moving slots,
+                    # one per neighbor reading for stable slots)
+                    # e.g. (1, 7) means robot 1's slot 7
                     caches[j][(pkt.sender, int(a))] = (x, ys, vs)
         payload.append(sum(p.payload_bytes() for p in packets))
 
-        # Score the team-averaged RMSE of each robot's own map
-        errors = []
+        # Score the team-averaged RMSE and NLPD of each robot's own map
+        errors, nlpds = [], []
         for j in range(cfg.n_robots):
-            mean, _ = fused_map(j, X_test, models, caches, pooled)
+            mean, var = fused_map(j, X_test, models, caches, pooled)
             errors.append(np.sqrt(np.mean((mean - truth) ** 2)))
+            nlpds.append(expected_nlpd(mean, var, truth, cfg.noise_std**2))
         rmse.append(np.mean(errors))
+        nlpd.append(np.mean(nlpds))
 
         # Each robot plans its goal and heads for its most uncertain point
         # in its Voronoi cell
@@ -172,6 +206,7 @@ def run(cfg: SimConfig) -> dict:
         "pooled": pooled,
         "paths": np.array(paths),  # (steps, n_robots, 2)
         "rmse": np.array(rmse),  # (steps,)
+        "nlpd": np.array(nlpd),  # (steps,) team-averaged, see expected_nlpd
         "payload_bytes": np.array(payload),  # (steps,) whole team, per round
         "header_bytes": header,
     }

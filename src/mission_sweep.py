@@ -1,7 +1,7 @@
-"""Run mission configs over changing policy/k/seed in parallel and summarize them.
+"""Run mission configs over changing policy/k/seed/slot mode in parallel and summarize them.
 
 Run from repo root via `python -m src.mission_sweep`
-- outputs go in results/sweep.json (and a printed table)
+- outputs go in results/sweep.json (and printed tables)
 - If python command does not work, ensure you ran `pixi shell` before
 """
 
@@ -12,10 +12,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
+from scipy import stats
 from tqdm import tqdm
 
-from src.plots import plot_rate_distortion
-from src.sim import SimConfig, run
+from src.plots import plot_rate_distortion, plot_slot_ablation
+from src.sim import SLOT_MODES, SimConfig, run
 
 FIXED_POLICIES = (
     "position_only",
@@ -29,14 +30,21 @@ K_POLICIES = (
 )  # but these do!
 
 
-def configs(seeds=range(10), ks=(1, 2, 3, 5)):
+def configs(seeds=range(10), ks=(1, 2, 3, 5), slot_modes=SLOT_MODES):
     """Return all mission configs for a sweep.
 
-    seed changes field, start position, and noise"""
+    seed changes field, start position, and noise. Slot mode only changes which
+    sites exist, so position_only and centralized_oracle give the same result in
+    both modes (they are run in both anyway so every mode has a full set)."""
     cfgs = []
-    for seed in seeds:
-        cfgs += [SimConfig(policy=p, seed=seed) for p in FIXED_POLICIES]
-        cfgs += [SimConfig(policy=p, k=k, seed=seed) for p in K_POLICIES for k in ks]
+    for slots in slot_modes:
+        for seed in seeds:
+            cfgs += [SimConfig(policy=p, seed=seed, slots=slots) for p in FIXED_POLICIES]
+            cfgs += [
+                SimConfig(policy=p, k=k, seed=seed, slots=slots)
+                for p in K_POLICIES
+                for k in ks
+            ]
     return cfgs
 
 
@@ -46,6 +54,7 @@ def summarize(cfg):
     return {
         "cfg": asdict(cfg),
         "rmse": r["rmse"].tolist(),
+        "nlpd": r["nlpd"].tolist(),
         "bytes_per_robot": float(r["payload_bytes"].mean() / cfg.n_robots),
     }
 
@@ -59,28 +68,73 @@ def mean_ci(x):
     return x.mean(), 1.96 * x.std(ddof=1) / np.sqrt(len(x))
 
 
+def group_key(cfg):
+    """(slots, policy, k) with k = None for policies that ignore k."""
+    return cfg["slots"], cfg["policy"], cfg["k"] if cfg["policy"] in K_POLICIES else None
+
+
 def print_table(rows):
-    """rows (policy, k) -> payload, final RMSE, AUC (mean RMSE over the mission)"""
+    """rows (slots, policy, k) -> payload, final RMSE, AUC (mean RMSE over the mission), final NLPD"""
     groups = {}
     for r in rows:
-        c = r["cfg"]
-        key = (c["policy"], c["k"] if c["policy"] in K_POLICIES else None)
         # looks up key, inserts empty list if key not there,
         # and finally appends r to the list
-        groups.setdefault(key, []).append(r)
+        groups.setdefault(group_key(r["cfg"]), []).append(r)
 
     print(
-        f"{'policy':20} {'k':>2} {'B/robot/round':>13} {'final RMSE':>16} {'AUC':>16}"
+        f"{'slots':6} {'policy':20} {'k':>2} {'B/robot/round':>13} "
+        f"{'final RMSE':>16} {'AUC':>16} {'final NLPD':>17}"
     )
-    for (policy, k), rs in groups.items():
+    for (slots, policy, k), rs in groups.items():
         final = mean_ci([r["rmse"][-1] for r in rs])
         auc = mean_ci([np.mean(r["rmse"]) for r in rs])
+        nlpd = mean_ci([r["nlpd"][-1] for r in rs])
         b = np.mean([r["bytes_per_robot"] for r in rs])
         k_str = "-" if k is None else str(k)
         print(
-            f"{policy:20} {k_str:>2} {b:13.0f} "
-            f"{final[0]:9.3f} ± {final[1]:.3f} {auc[0]:9.3f} ± {auc[1]:.3f}"
+            f"{slots:6} {policy:20} {k_str:>2} {b:13.0f} "
+            f"{final[0]:9.3f} ± {final[1]:.3f} {auc[0]:9.3f} ± {auc[1]:.3f} "
+            f"{nlpd[0]:9.3f} ± {nlpd[1]:.3f}"
         )
+
+
+def print_slot_comparison(rows):
+    """Paired (same seed) stable vs moving slots for every policy that sends sites.
+
+    wins = seeds where stable has the lower value; p is a two-sided Wilcoxon
+    signed-rank test on the per-seed pairs.
+    """
+    by_key = {(*group_key(r["cfg"]), r["cfg"]["seed"]): r for r in rows}
+    metrics = {
+        "final RMSE": lambda r: r["rmse"][-1],
+        "AUC": lambda r: np.mean(r["rmse"]),
+        "final NLPD": lambda r: r["nlpd"][-1],
+    }
+    seeds = sorted({r["cfg"]["seed"] for r in rows})
+    pairs = [(p, k) for p in K_POLICIES for k in sorted({r["cfg"]["k"] for r in rows})]
+    pairs.append(("full_share", None))
+
+    print(f"\nStable vs moving slots, paired over {len(seeds)} seeds")
+    print(
+        f"{'policy':20} {'k':>2} "
+        + " ".join(f"{name + ' mov -> stb (wins, p)':>36}" for name in metrics)
+    )
+    for policy, k in pairs:
+        if (("stable", policy, k, seeds[0]) not in by_key) or (
+            ("moving", policy, k, seeds[0]) not in by_key
+        ):
+            continue
+        cells = []
+        for metric in metrics.values():
+            mov = np.array([metric(by_key[("moving", policy, k, s)]) for s in seeds])
+            stb = np.array([metric(by_key[("stable", policy, k, s)]) for s in seeds])
+            p = stats.wilcoxon(stb, mov).pvalue
+            cells.append(
+                f"{mov.mean():6.3f} -> {stb.mean():6.3f} "
+                f"({(stb < mov).sum():2d}/{len(seeds)}, {p:.3f})"
+            )
+        k_str = "-" if k is None else str(k)
+        print(f"{policy:20} {k_str:>2} " + " ".join(f"{c:>36}" for c in cells))
 
 
 # Run from root dir via `python -m src.mission_sweep`
@@ -94,6 +148,12 @@ if __name__ == "__main__":
     out = Path("results/sweep.json")
     out.write_text(json.dumps(rows))
     Path("figures").mkdir(exist_ok=True)
-    plot_rate_distortion(rows).savefig("figures/rate_distortion.png", dpi=150)
+    default = SimConfig().slots
+    plot_rate_distortion(rows, slots=default).savefig(
+        "figures/rate_distortion.png", dpi=150
+    )
+    plot_slot_ablation(rows).savefig("figures/slot_ablation.png", dpi=150)
     print(f"Ran {len(rows)} missions in {time.time() - t0:.0f} s -> {out}")
+    print(f"figures/rate_distortion.png uses the default slot mode ({default!r})")
     print_table(rows)
+    print_slot_comparison(rows)

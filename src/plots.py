@@ -108,8 +108,10 @@ def plot_rmse_compare(results):
     return fig
 
 
-def plot_rate_distortion(rows):
+def plot_rate_distortion(rows, slots=None):
     """Map error vs. payload bytes per robot per round
+
+    slots (optional) keeps only the missions run with that slot mode.
 
     x-axis is the average payload bytes each robot broadcasts per round,
     where more sites per packet means larger k means that shows up further to the right.
@@ -126,6 +128,9 @@ def plot_rate_distortion(rows):
     - centralized_oracle: optimal solution (best-case)
     """
     from src.mission_sweep import K_POLICIES, mean_ci  # local import: avoids a cycle
+
+    if slots is not None:
+        rows = [r for r in rows if r["cfg"].get("slots", "moving") == slots]
 
     def select(policy, k=None):
         return [
@@ -162,7 +167,80 @@ def plot_rate_distortion(rows):
             ax.axhline(m, color="gray", ls=ls, label=policy)
         ax.set(xlabel="payload bytes per robot per round", ylabel=ylabel)
     axes[0].legend(fontsize=7)
-    fig.suptitle(f"Rate-distortion ({len(select('full_share'))} seeds)")
+    mode = "" if slots is None else f", {slots} slots"
+    fig.suptitle(f"Rate-distortion ({len(select('full_share'))} seeds{mode})")
+    return fig
+
+
+def plot_slot_ablation(rows):
+    """Final RMSE and final NLPD vs. payload bytes, moving slots (dashed, hollow)
+    vs. stable slots (solid, filled), for every policy that sends sites.
+
+    Error bars are 95% confidence intervals of the mean across seeds.
+    position_only and centralized_oracle do not depend on the slot mode.
+    """
+    from src.mission_sweep import K_POLICIES, mean_ci  # local import: avoids a cycle
+
+    def select(slots, policy, k=None):
+        return [
+            r
+            for r in rows
+            if r["cfg"]["slots"] == slots
+            and r["cfg"]["policy"] == policy
+            and (k is None or r["cfg"]["k"] == k)
+        ]
+
+    metrics = {
+        "final RMSE": lambda r: r["rmse"][-1],
+        "final NLPD": lambda r: r["nlpd"][-1],
+    }
+    styles = {
+        "moving": dict(ls="--", mfc="white"),
+        "stable": dict(ls="-"),
+    }
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), layout="constrained")
+    for ax, (ylabel, metric) in zip(axes, metrics.items()):
+        for slots, style in styles.items():
+            for n, policy in enumerate(K_POLICIES):
+                ks = sorted({r["cfg"]["k"] for r in select(slots, policy)})
+                points = []
+                for k in ks:
+                    rs = select(slots, policy, k)
+                    b = np.mean([r["bytes_per_robot"] for r in rs])
+                    points.append((b, *mean_ci([metric(r) for r in rs])))
+                b, m, ci = np.array(points).T
+                ax.errorbar(
+                    b,
+                    m,
+                    yerr=ci,
+                    marker="o",
+                    capsize=3,
+                    color=f"C{n}",
+                    label=f"{policy} ({slots})",
+                    **style,
+                )
+            rs = select(slots, "full_share")
+            b = np.mean([r["bytes_per_robot"] for r in rs])
+            m, ci = mean_ci([metric(r) for r in rs])
+            ax.errorbar(
+                b,
+                m,
+                yerr=ci,
+                marker="s",
+                capsize=3,
+                color="C3",
+                label=f"full_share ({slots})",
+                **style,
+            )
+        for policy, ls in (("position_only", "--"), ("centralized_oracle", ":")):
+            m, _ = mean_ci([metric(r) for r in select("stable", policy)])
+            ax.axhline(m, color="gray", ls=ls, label=policy)
+        ax.set(xscale="log", xlabel="payload bytes per robot per round (log)", ylabel=ylabel)
+        ax.set_xticks([10, 20, 50, 100, 200, 500], labels=["10", "20", "50", "100", "200", "500"])
+        ax.xaxis.set_minor_formatter(plt.NullFormatter())
+    axes[1].legend(fontsize=7, ncol=1, loc="upper left", bbox_to_anchor=(1.01, 1.0))
+    n_seeds = len(select("stable", "full_share"))
+    fig.suptitle(f"Slot identity ablation ({n_seeds} seeds): moving (dashed) vs stable (solid)")
     return fig
 
 
