@@ -147,7 +147,8 @@ if __name__ == "__main__":
     # If plots.py imports sim at top and sim.py later needs
     # to import plots.py, that would be bad, so just
     # do a local import here
-    from src.sim import POLICIES, SimConfig, run  # local import, as in plot_mission
+    from src.policies import POLICIES
+    from src.sim import SimConfig, run  # local import, as in plot_mission
 
     results = [run(SimConfig(policy=p)) for p in POLICIES]
     for r in results:

@@ -20,8 +20,8 @@ python -m src.plots
 Writes to `figures/` (git-ignored):
 - `field.png`: the synthetic field at three lengthscales
 - `gp_path.png`: one exact GP learning from a handmade path 
-- `mission_<policy>.png`: paths, fused maps, and received sites for `position_only`, `full_share`, and `oracle`
-- `rmse_compare.png`: team RMSE over time for those 3 policies
+- `mission_<policy>.png`: paths, fused maps, and received sites for each policy in `POLICIES`
+- `rmse_compare.png`: team RMSE over time for those policies
 
 ## Code structure
 | File | Purpose |
@@ -31,5 +31,6 @@ Writes to `figures/` (git-ignored):
 | `planner.py` | Voronoi cells, highest-variance goal, straight-line step |
 | `comms.py` | `Packet` and byte sizes (11 B header, 17 B per site) |
 | `sites.py` | `deflate` (posterior → site), `condition_on_sites` (fusion), `make_sites` |
+| `policies.py` | Which sites each policy sends: one `select` function per policy, the `POLICIES` table, greedy ALC |
 | `sim.py` | `SimConfig` and `run`: sense → share → fuse → score → plan |
 | `plots.py` | All figures; `python -m src.plots` runs the demos |

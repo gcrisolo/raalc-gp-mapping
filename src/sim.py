@@ -8,9 +8,8 @@ from src.comms import HEADER_BYTES, Packet
 from src.fields import GPSampleField, grid
 from src.gp import ExactGP
 from src.planner import choose_goal, step_towards, voronoi_labels
+from src.policies import POLICIES, SenderView, site_budget
 from src.sites import condition_on_sites, make_sites
-
-POLICIES = ("position_only", "full_share", "oracle")
 
 
 @dataclass
@@ -18,6 +17,7 @@ class SimConfig:
     policy: str = "position_only"  # one of POLICIES
     n_robots: int = 3
     n_inducing: int = 20  # P: summary points per robot (candidate sites)
+    # TODO: Number of sendable bytes per timestep (depends on policy)
     steps: int = 150
     step_len: float = 0.04  # max dist. a robot moves per step (travel budget B)
     noise_std: float = 0.05  # sensor noise standard deviation
@@ -38,12 +38,24 @@ def summary_points(gp, P):
     return gp.X[take]
 
 
-def make_packet(cfg, i, t, pos, gp):
-    """Robot i's packet for round t under cfg.policy."""
-    if cfg.policy != "full_share":
-        return Packet(i, t, pos.copy())  # header only
+def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
+    """Robot i's packet for round t: its header plus the sites cfg.policy picks."""
     idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing))
-    send = np.isfinite(v)  # uninformative points are never sent
+    cand = np.flatnonzero(np.isfinite(v))  # uninformative points are never sent
+    view = SenderView(
+        i=i,
+        X=X[cand],
+        v=v[cand],
+        kernel=gp.kernel,
+        X_ref=X_ref,
+        rng=rng,
+        heard_pos=heard_pos,
+        cache=cache,
+        sent=sent,
+        noise_var=cfg.noise_std**2,
+    )
+    pick = POLICIES[cfg.policy].select(view, site_budget(cfg))
+    send = np.sort(cand[pick])  # back to slot order
     return Packet(i, t, pos.copy(), idx[send], X[send], y[send], v[send])
 
 
@@ -69,8 +81,8 @@ def run(cfg: SimConfig) -> dict:
     """Run one mission, return everything needed to plot/score results"""
     assert cfg.policy in POLICIES, f"unknown policy {cfg.policy!r}"
     # (separate) random streams for field, start positions, and sensor noise
-    field_rng, start_rng, noise_rng = [
-        np.random.default_rng(s) for s in np.random.SeedSequence(cfg.seed).spawn(3)
+    field_rng, start_rng, noise_rng, packet_rng = [
+        np.random.default_rng(s) for s in np.random.SeedSequence(cfg.seed).spawn(4)
     ]
     field = GPSampleField(field_rng, cfg.lengthscale)
     X_test, X_plan = grid(cfg.test_grid), grid(cfg.plan_grid)
@@ -81,7 +93,11 @@ def run(cfg: SimConfig) -> dict:
 
     models = [new_gp() for _ in range(cfg.n_robots)]
     caches = [{} for _ in range(cfg.n_robots)]  # robot j's received sites
-    pooled = new_gp() if cfg.policy == "oracle" else None
+    # pos_log[i][j]: the positions robot i has heard robot j broadcast
+    pos_log = [[[] for _ in range(cfg.n_robots)] for _ in range(cfg.n_robots)]
+    # sent[i][idx]: (x, v) of the last site robot i sent in slot idx
+    sent = [{} for _ in range(cfg.n_robots)]
+    pooled = new_gp() if POLICIES[cfg.policy].centralized else None
     pos = start_rng.uniform(0.0, 1.0, (cfg.n_robots, 2))
     paths, rmse, payload, header = [], [], [], 0
 
@@ -98,12 +114,20 @@ def run(cfg: SimConfig) -> dict:
         paths.append(pos.copy())
 
         # Everyone broadcasts their info to everyone else (full mesh)
-        packets = [make_packet(cfg, i, t, pos[i], gp) for i, gp in enumerate(models)]
+        packets = [
+            make_packet(
+                cfg, i, t, pos[i], gp, pos_log[i], caches[i], sent[i], X_plan, packet_rng
+            )
+            for i, gp in enumerate(models)
+        ]
         for pkt in packets:
             header += HEADER_BYTES
+            for a, x, vs in zip(pkt.idx, pkt.X, pkt.v):
+                sent[pkt.sender][int(a)] = (x, vs)
             for j in range(cfg.n_robots):
                 if j == pkt.sender:
                     continue
+                pos_log[j][pkt.sender].append(pkt.pos)
                 for a, x, ys, vs in zip(pkt.idx, pkt.X, pkt.y, pkt.v):
                     # If key (sender, idx) already exists, replace it.
                     # Index-keyed cache to ensure j holds at
