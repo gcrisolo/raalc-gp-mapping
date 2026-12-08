@@ -136,7 +136,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
     pooled = new_gp() if POLICIES[cfg.policy].centralized else None
     pos = start_rng.uniform(0.0, 1.0, (cfg.n_robots, 2))
     paths, rmse, nlpd, payload, header = [], [], [], [], 0
-    maps, held = [], []  # only filled when record=True
+    maps, held, sent_slots = [], [], []  # only filled when record=True
 
     # Mission loop
     for t in range(cfg.steps):
@@ -204,6 +204,8 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
                     for c in caches
                 ]
             )
+            # Per sender: the slot ids it sent (every other robot replaced those sites)
+            sent_slots.append([pkt.idx.copy() for pkt in packets])
 
         # Each robot plans its goal and heads for its most uncertain point
         # in its Voronoi cell
@@ -231,4 +233,6 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
         "maps": np.array(maps) if record else None,
         # record=True only: held[t][j] = (site locations, senders) robot j holds after step t
         "held_sites": held if record else None,
+        # record=True only: sent_slots[t][i] = slot ids robot i sent at step t
+        "sent_slots": sent_slots if record else None,
     }

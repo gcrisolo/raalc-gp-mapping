@@ -46,6 +46,14 @@ Writes `figures/anim_<policy>.gif` (one frame per step: paths, team RMSE, each r
 with the sites it holds, and its fused variance) and `figures/filmstrip_mean.png` /
 `figures/filmstrip_var.png` (robot 0's map at a few steps, one row per policy).
 
+Slot updates over time (every policy, seed 0, k = 3, both slot modes):
+```bash
+python -m src.slot_updates
+```
+Writes `figures/slot_updates_stable.png` and `figures/slot_updates_moving.png`: one row per policy,
+one column per sender, and a dot at (step, slot) when the sender sent that slot, so every receiver
+replaced its site there. Hollow dots fill a slot for the first time; filled dots overwrite one.
+
 ## Slots
 A site's slot id says which of the sender's summary points it describes; a receiver keeps one
 site per (sender, slot) and a newer one replaces the older. `SimConfig.slots` picks the summary points:
@@ -71,3 +79,4 @@ density of a fresh noisy reading, which also checks that the variance is honest;
 | `mission_sweep.py` | Runs every policy/k/seed/slot-mode combo in parallel; summary table and rate-distortion data |
 | `agent_sweep.py` | Every policy at k = 3 for several team sizes; tables, paired tests, and figure |
 | `animate.py` | Records one mission per policy; GIFs and filmstrips of the fused mean and variance |
+| `slot_updates.py` | Records one mission per policy and slot mode; which slots receivers update each step |

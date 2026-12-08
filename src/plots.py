@@ -435,6 +435,77 @@ def plot_filmstrip(results, quantity="var", robot=0, steps=None):
     )
     return fig
 
+
+def plot_slot_updates(results):
+    """Which slots the receivers update at every step, one row per policy.
+
+    results come from run(cfg, record=True), one per policy with the same
+    cfg otherwise. Column i is sender robot i: a dot at (step t, slot a) means
+    robot i sent slot a at step t, so every other robot replaced its site
+    (i, a) (full mesh, so all receivers update the same slots). Hollow dots
+    fill a slot for the first time, filled dots overwrite a site the receivers
+    already held. Grey marks slots that do not exist yet. With moving slots a
+    filled dot replaces a site somewhere else (see sim.summary_points).
+    """
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    from matplotlib.ticker import MaxNLocator
+
+    cfg0 = results[0]["cfg"]
+    M, T = cfg0.n_robots, cfg0.steps
+    steps = np.arange(T)
+    # How many summary points (slots) each robot has after step t (one reading per step)
+    n_slots = steps + 1 if cfg0.slots == "stable" else np.minimum(steps + 1, cfg0.n_inducing)
+    top = n_slots[-1] - 0.5
+    fig, axes = plt.subplots(
+        len(results),
+        M,
+        figsize=(3.6 * M + 0.6, 1.9 * len(results) + 1.0),
+        layout="constrained",
+        sharex=True,
+        sharey=True,
+        squeeze=False,
+    )
+    for row, res in enumerate(results):
+        for i in range(M):
+            ax = axes[row, i]
+            ax.fill_between(steps, n_slots - 0.5, top, step="mid", color="0.9", lw=0)
+            seen, new, old = set(), [], []
+            for t, sent in enumerate(res["sent_slots"]):
+                for a in map(int, sent[i]):
+                    (old if a in seen else new).append((t, a))
+                    seen.add(a)
+            for pts, face in ((new, "none"), (old, f"C{i}")):
+                if pts:
+                    t, a = np.array(pts).T
+                    ax.scatter(t, a, s=7, facecolors=face, edgecolors=f"C{i}", lw=0.6)
+            note = f"{len(new)} new, {len(old)} replaced" if new else "header only, no sites"
+            ax.text(
+                0.02, 0.95, note, transform=ax.transAxes, va="top", fontsize=7,
+                bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.5),
+            )
+            ax.tick_params(labelsize=7)
+            ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+            if row == 0:
+                ax.set_title(f"slots of robot {i}, as updated by the others", fontsize=9)
+        axes[row, 0].set_ylabel(f"{res['cfg'].policy}\nslot", fontsize=8)
+    for ax in axes[-1]:
+        ax.set_xlabel("step", fontsize=8)
+    axes[0, 0].set(xlim=(-1, T), ylim=(-1, top))
+    marks = dict(marker="o", ls="", ms=4, mec="0.3", mew=0.8)
+    handles = [
+        Line2D([], [], mfc="none", label="first site in that slot", **marks),
+        Line2D([], [], mfc="0.3", label="replaces a site the receivers held", **marks),
+        Patch(color="0.9", label="slot does not exist yet"),
+    ]
+    fig.legend(handles=handles, loc="outside lower center", ncols=3, fontsize=8)
+    fig.suptitle(
+        f"Slots updated at receivers each step (k = {cfg0.k}, {cfg0.slots} slots, "
+        f"seed {cfg0.seed}, {M} robots, full mesh)"
+    )
+    return fig
+
+
 def demo_lengthscales():
     """One field (seed 0) at three lengthscales."""
     n = 100
