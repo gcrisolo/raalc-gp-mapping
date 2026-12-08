@@ -8,16 +8,12 @@ To add a policy:
   2. give it a row in POLICIES (below the policy functions)
 """
 
+# typing.Callable works but is deprecated
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 from scipy.linalg import cho_factor, solve_triangular
-
-
-def site_budget(cfg):
-    """k: how many sites a k-limited policy may send per packet."""
-    return 3  # TODO: this should calc from cfg number of bytes
 
 
 @dataclass

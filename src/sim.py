@@ -8,7 +8,7 @@ from src.comms import HEADER_BYTES, Packet
 from src.fields import GPSampleField, grid
 from src.gp import ExactGP
 from src.planner import choose_goal, step_towards, voronoi_labels
-from src.policies import POLICIES, SenderView, site_budget
+from src.policies import POLICIES, SenderView
 from src.sites import condition_on_sites, make_sites
 
 
@@ -19,6 +19,7 @@ class SimConfig:
     n_inducing: int = 20  # P: summary points per robot (candidate sites)
     # TODO: Number of sendable bytes per timestep (depends on policy)
     steps: int = 150
+    k: int = 3  # num of sites per packet for k-limited policies (17 bytes per site)
     step_len: float = 0.04  # max dist. a robot moves per step (travel budget B)
     noise_std: float = 0.05  # sensor noise standard deviation
     lengthscale: float = 0.15  # used for true field and robots' GPs (fixed theta)
@@ -54,7 +55,7 @@ def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
         sent=sent,
         noise_var=cfg.noise_std**2,
     )
-    pick = POLICIES[cfg.policy].select(view, site_budget(cfg))
+    pick = POLICIES[cfg.policy].select(view, cfg.k)
     send = np.sort(cand[pick])  # back to slot order
     return Packet(i, t, pos.copy(), idx[send], X[send], y[send], v[send])
 
@@ -116,7 +117,16 @@ def run(cfg: SimConfig) -> dict:
         # Everyone broadcasts their info to everyone else (full mesh)
         packets = [
             make_packet(
-                cfg, i, t, pos[i], gp, pos_log[i], caches[i], sent[i], X_plan, packet_rng
+                cfg,
+                i,
+                t,
+                pos[i],
+                gp,
+                pos_log[i],
+                caches[i],
+                sent[i],
+                X_plan,
+                packet_rng,
             )
             for i, gp in enumerate(models)
         ]
