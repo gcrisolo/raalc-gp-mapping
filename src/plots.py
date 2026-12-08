@@ -4,6 +4,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from tqdm import tqdm
 
 from src.fields import GPSampleField, grid
 from src.gp import ExactGP
@@ -54,8 +55,6 @@ def plot_mission(result, n=100):
     X = grid(n)
     truth = field.value(X)
     lo, hi = truth.min(), truth.max()
-    # matplotlib's 10 standard distinct colors
-    colors = plt.get_cmap("tab10").colors
 
     fig, axes = plt.subplots(
         2, M + 1, figsize=(4.3 * (M + 1), 7.5), layout="constrained"
@@ -65,7 +64,7 @@ def plot_mission(result, n=100):
     heatmap(axes[0, 0], truth, n, "true field + paths", vmin=lo, vmax=hi)
     for i in range(M):
         axes[0, 0].plot(
-            paths[:, i, 0], paths[:, i, 1], lw=1.2, color=colors[i], label=f"robot {i}"
+            paths[:, i, 0], paths[:, i, 1], lw=1.2, color=f"C{i}", label=f"robot {i}"
         )
     axes[0, 0].legend(fontsize=7, loc="upper right")
     axes[1, 0].plot(result["rmse"])
@@ -91,7 +90,7 @@ def plot_mission(result, n=100):
         # - key is   (sender, idx)
         # - value is (x, y, v)
         for (sender, _), (x, _, _) in result["caches"][j].items():
-            axes[0, j + 1].plot(x[0], x[1], "x", color=colors[sender], ms=5, mew=1.5)
+            axes[0, j + 1].plot(x[0], x[1], "x", color=f"C{sender}", ms=5, mew=1.5)
 
     fig.suptitle(
         f"{M} robots, {cfg.steps} steps, policy: {cfg.policy} (seed {cfg.seed})"
@@ -150,8 +149,8 @@ if __name__ == "__main__":
     from src.policies import POLICIES
     from src.sim import SimConfig, run  # local import, as in plot_mission
 
-    results = [run(SimConfig(policy=p)) for p in POLICIES]
-    for r in results:
+    results = [run(SimConfig(policy=p)) for p in tqdm(POLICIES, desc="missions")]
+    for r in tqdm(results, desc="mission plots"):
         plot_mission(r).savefig(f"figures/mission_{r['cfg'].policy}.png", dpi=150)
     plot_rmse_compare(results).savefig("figures/rmse_compare.png", dpi=150)
     print(
