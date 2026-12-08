@@ -17,12 +17,12 @@ class SimConfig:
     policy: str = "position_only"  # one of POLICIES
     n_robots: int = 3
     n_inducing: int = 20  # P: summary points per robot (candidate sites)
-    # TODO: Number of sendable bytes per timestep (depends on policy)
-    steps: int = 150
     k: int = 3  # num of sites per packet for k-limited policies (17 bytes per site)
+    steps: int = 60  # Reduced from 150 -> 60 to add time pressure (increase difficulty)
     step_len: float = 0.04  # max dist. a robot moves per step (travel budget B)
     noise_std: float = 0.05  # sensor noise standard deviation
-    lengthscale: float = 0.15  # used for true field and robots' GPs (fixed theta)
+    lengthscale: float = 0.08  # used for true field and robots' GPs (fixed theta)
+    # reduced from 0.15 -> 0.08 to increase field difficulty
     test_grid: int = 50  # 50 x 50 points for RMSE
     plan_grid: int = 25  # 25 x 25 candidate goals for the planner
     seed: int = 0
