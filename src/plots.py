@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import NullFormatter
 import numpy as np
 from tqdm import tqdm
 
@@ -110,7 +111,9 @@ def plot_rmse_compare(results):
     for r in results:
         ax.plot(r["rmse"], label=r["cfg"].policy)
     cfg = results[0]["cfg"]
-    ax.set(xlabel="step", ylabel="team RMSE", title=f"seed {cfg.seed}, {_talk_note(cfg)}")
+    ax.set(
+        xlabel="step", ylabel="team RMSE", title=f"seed {cfg.seed}, {_talk_note(cfg)}"
+    )
     ax.legend()
     return fig
 
@@ -246,11 +249,13 @@ def plot_slot_ablation(rows):
         for policy, ls in (("position_only", "--"), ("centralized_oracle", ":")):
             m, _ = mean_ci([metric(r) for r in select("stable", policy)])
             ax.axhline(m, color="gray", ls=ls, label=policy)
-        ax.set(xscale="log", xlabel="payload bytes per robot per step (log)", ylabel=ylabel)
+        ax.set(
+            xscale="log", xlabel="payload bytes per robot per step (log)", ylabel=ylabel
+        )
         lo, hi = ax.get_xlim()
         ticks = [t for t in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if lo <= t <= hi]
         ax.set_xticks(ticks, labels=[str(t) for t in ticks])
-        ax.xaxis.set_minor_formatter(plt.NullFormatter())
+        ax.xaxis.set_minor_formatter(NullFormatter())
     axes[1].legend(fontsize=7, ncol=1, loc="upper left", bbox_to_anchor=(1.01, 1.0))
     n_seeds = len(select("stable", "full_share"))
     fig.suptitle(
@@ -258,7 +263,6 @@ def plot_slot_ablation(rows):
         "moving (dashed) vs stable (solid)"
     )
     return fig
-
 
 
 def plot_agent_sweep(rows):
@@ -351,7 +355,9 @@ def animate_mission(result, fps=8):
     for j in range(M):
         ax = axes[0, j + 1]
         mean_ims.append(
-            ax.imshow(maps[0, j, 0].reshape(n, n), cmap="viridis", vmin=lo, vmax=hi, **img)
+            ax.imshow(
+                maps[0, j, 0].reshape(n, n), cmap="viridis", vmin=lo, vmax=hi, **img
+            )
         )
         ax.set_title(f"robot {j} fused mean", fontsize=9)
         site_marks.append(
@@ -363,7 +369,9 @@ def animate_mission(result, fps=8):
         )
         ax = axes[1, j + 1]
         var_ims.append(
-            ax.imshow(maps[0, j, 1].reshape(n, n), cmap="magma", vmin=0.0, vmax=1.0, **img)
+            ax.imshow(
+                maps[0, j, 1].reshape(n, n), cmap="magma", vmin=0.0, vmax=1.0, **img
+            )
         )
         ax.set_title(f"robot {j} fused variance", fontsize=9)
         var_heads.append(
@@ -473,7 +481,9 @@ def plot_slot_updates(results):
     M, T = cfg0.n_robots, cfg0.steps
     steps = np.arange(T)
     # How many summary points (slots) each robot has after step t (one reading per step)
-    n_slots = steps + 1 if cfg0.slots == "stable" else np.minimum(steps + 1, cfg0.n_inducing)
+    n_slots = (
+        steps + 1 if cfg0.slots == "stable" else np.minimum(steps + 1, cfg0.n_inducing)
+    )
     top = n_slots[-1] - 0.5
     fig, axes = plt.subplots(
         len(results),
@@ -497,15 +507,26 @@ def plot_slot_updates(results):
                 if pts:
                     t, a = np.array(pts).T
                     ax.scatter(t, a, s=7, facecolors=face, edgecolors=f"C{i}", lw=0.6)
-            note = f"{len(new)} new, {len(old)} replaced" if new else "header only, no sites"
+            note = (
+                f"{len(new)} new, {len(old)} replaced"
+                if new
+                else "header only, no sites"
+            )
             ax.text(
-                0.02, 0.95, note, transform=ax.transAxes, va="top", fontsize=7,
+                0.02,
+                0.95,
+                note,
+                transform=ax.transAxes,
+                va="top",
+                fontsize=7,
                 bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.5),
             )
             ax.tick_params(labelsize=7)
             ax.yaxis.set_major_locator(MaxNLocator(integer=True))
             if row == 0:
-                ax.set_title(f"slots of robot {i}, as updated by the others", fontsize=9)
+                ax.set_title(
+                    f"slots of robot {i}, as updated by the others", fontsize=9
+                )
         axes[row, 0].set_ylabel(f"{res['cfg'].policy}\nslot", fontsize=8)
     for ax in axes[-1]:
         ax.set_xlabel("step", fontsize=8)

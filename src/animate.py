@@ -14,12 +14,13 @@ import matplotlib
 
 matplotlib.use("Agg")  # render off-screen (also inside worker processes)
 
-from matplotlib.animation import PillowWriter  # noqa: E402
-from tqdm import tqdm  # noqa: E402
+import matplotlib.pyplot as plt
+from matplotlib.animation import PillowWriter
+from tqdm import tqdm
 
-from src.plots import animate_mission, plot_filmstrip  # noqa: E402
-from src.policies import POLICIES  # noqa: E402
-from src.sim import SimConfig, run  # noqa: E402
+from src.plots import animate_mission, plot_filmstrip
+from src.policies import POLICIES
+from src.sim import SimConfig, run
 
 SEED = 0
 K = 3
@@ -31,7 +32,7 @@ def record_and_animate(policy):
     r = run(SimConfig(policy=policy, k=K, seed=SEED), record=True)
     anim = animate_mission(r, fps=FPS)
     anim.save(f"figures/anim_{policy}.gif", writer=PillowWriter(fps=FPS), dpi=80)
-    matplotlib.pyplot.close("all")
+    plt.close("all")
     return r
 
 
@@ -39,7 +40,9 @@ if __name__ == "__main__":
     Path("figures").mkdir(exist_ok=True)
     with ProcessPoolExecutor() as pool:
         results = list(
-            tqdm(pool.map(record_and_animate, POLICIES), total=len(POLICIES), desc="GIFs")
+            tqdm(
+                pool.map(record_and_animate, POLICIES), total=len(POLICIES), desc="GIFs"
+            )
         )
     # bbox_inches="tight" keeps the long policy names on the left from being clipped
     for quantity in ("mean", "var"):

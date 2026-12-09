@@ -13,11 +13,11 @@ import matplotlib
 
 matplotlib.use("Agg")  # render off-screen
 
-from tqdm import tqdm  # noqa: E402
+from tqdm import tqdm
 
-from src.plots import plot_slot_updates  # noqa: E402
-from src.policies import POLICIES  # noqa: E402
-from src.sim import SLOT_MODES, SimConfig, run  # noqa: E402
+from src.plots import plot_slot_updates
+from src.policies import POLICIES
+from src.sim import SLOT_MODES, SimConfig, run
 
 SEED = 0
 K = 3
@@ -34,7 +34,9 @@ if __name__ == "__main__":
     Path("figures").mkdir(exist_ok=True)
     jobs = list(product(POLICIES, SLOT_MODES))
     with ProcessPoolExecutor() as pool:
-        results = list(tqdm(pool.map(record_slots, jobs), total=len(jobs), desc="missions"))
+        results = list(
+            tqdm(pool.map(record_slots, jobs), total=len(jobs), desc="missions")
+        )
     for slots in SLOT_MODES:
         rows = [r for r in results if r["cfg"].slots == slots]  # POLICIES order
         plot_slot_updates(rows).savefig(
