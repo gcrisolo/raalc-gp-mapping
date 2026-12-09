@@ -66,7 +66,9 @@ def expected_nlpd(mean, var, truth, noise_var):
     """
     s2 = var + noise_var
     return float(
-        np.mean(0.5 * np.log(2 * np.pi * s2) + ((truth - mean) ** 2 + noise_var) / (2 * s2))
+        np.mean(
+            0.5 * np.log(2 * np.pi * s2) + ((truth - mean) ** 2 + noise_var) / (2 * s2)
+        )
     )
 
 
@@ -150,8 +152,14 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
     # sent[i][idx]: (x, v) of the last site robot i sent in slot idx
     sent = [{} for _ in range(cfg.n_robots)]
     pooled = new_gp() if POLICIES[cfg.policy].centralized else None
+
+    # same-paths bound: one GP on all team readings (on thjeir exact paths)
+    # Does no planning, so better as a reference for an "ideal" map
+    same_paths = new_gp()
+
     pos = start_rng.uniform(0.0, 1.0, (cfg.n_robots, 2))
     paths, rmse, nlpd, payload, header = [], [], [], [], 0
+    rmse_pooled = []  # same-paths bound's RMSE measured at each step
     maps, held, sent_slots = [], [], []  # only filled when record=True
 
     # Mission loop
@@ -163,7 +171,9 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
             # which is what add_data expects
             gp.add_data(pos[i : i + 1], y[i : i + 1])
         if pooled is not None:
+            # Add whole team's readings
             pooled.add_data(pos, y)
+        same_paths.add_data(pos, y)
         paths.append(pos.copy())
 
         # On talk steps everyone broadcasts to everyone else (full mesh). The
@@ -211,6 +221,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
             step_maps.append((mean, var))
         rmse.append(np.mean(errors))
         nlpd.append(np.mean(nlpds))
+        rmse_pooled.append(np.sqrt(np.mean((same_paths.mean(X_test) - truth) ** 2)))
         if record:
             maps.append(step_maps)
             # Per robot: locations (n, 2) and senders (n,) of the sites it holds
@@ -250,6 +261,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
         "paths": np.array(paths),  # (steps, n_robots, 2)
         "rmse": np.array(rmse),  # (steps,)
         "nlpd": np.array(nlpd),  # (steps,) team-averaged, see expected_nlpd
+        "rmse_pooled": np.array(rmse_pooled),  # (steps,) same-paths bound
         "payload_bytes": np.array(payload),  # (steps,) whole team, 0 on silent steps
         "header_bytes": header,
         # record=True only: (steps, n_robots, 2, n_test) with [:, :, 0] mean, [:, :, 1] var
