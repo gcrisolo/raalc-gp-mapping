@@ -46,8 +46,8 @@ def print_tables(rows):
     """Per team size: each policy's final RMSE, NLPD, and share of the gap closed,
     then paired tests of ALC_path against random and ALC_prior.
 
-    gap closed = (position_only - policy) / (position_only - centralized_oracle)
-    on final RMSE (0 = no better than sharing nothing, 1 = as good as pooling raw data).
+    gap closed = (position_only - policy) / (position_only - policy's same-paths bound)
+    on final RMSE (0 = no better than sharing nothing, 1 = lost nothing to the byte budget).
     """
     by = {(r["cfg"]["n_robots"], r["cfg"]["policy"], r["cfg"]["seed"]): r for r in rows}
     ms = sorted({r["cfg"]["n_robots"] for r in rows})
@@ -56,17 +56,27 @@ def print_tables(rows):
     def final(m, p, metric="rmse"):
         return np.array([by[(m, p, s)][metric][-1] for s in seeds])
 
-    print(f"{'M':>2} {'policy':20} {'final RMSE':>16} {'final NLPD':>16} {'gap closed':>10}")
+    print(
+        f"{'M':>2} {'policy':20} {'final RMSE':>16} {'final NLPD':>16} {'gap closed':>10}"
+    )
     for m in ms:
-        none, best = final(m, "position_only").mean(), final(m, "centralized_oracle").mean()
+        none = final(m, "position_only").mean()
+        # best = final(m, "centralized_oracle").mean()
         for p in POLICY_ORDER:
             rm, rci = mean_ci(final(m, p))
             nm, nci = mean_ci(final(m, p, "nlpd"))
-            gap = (none - rm) / (none - best)
-            print(f"{m:2d} {p:20} {rm:9.3f} ± {rci:.3f} {nm:9.3f} ± {nci:.3f} {gap:10.0%}")
+            # Previously was (none - best), but best was from oracle RMSE (which flies diff. path)
+            # Changed to (none - bound) (to be w.r.t policy's own same-paths bound)
+            bound = np.mean([by[(m, p, s)]["rmse_pooled"][-1] for s in seeds])
+            gap = (none - rm) / (none - bound)
+            print(
+                f"{m:2d} {p:20} {rm:9.3f} ± {rci:.3f} {nm:9.3f} ± {nci:.3f} {gap:10.0%}"
+            )
         print()
 
-    print("ALC_path vs baselines on final RMSE (wins = seeds where ALC_path is lower; Wilcoxon p)")
+    print(
+        "ALC_path vs baselines on final RMSE (wins = seeds where ALC_path is lower; Wilcoxon p)"
+    )
     for m in ms:
         a = final(m, "k_sites_ALC_path")
         cells = []
