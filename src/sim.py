@@ -16,8 +16,9 @@ from src.sites import condition_on_sites, make_sites
 class SimConfig:
     policy: str = "position_only"  # one of POLICIES
     n_robots: int = 3
-    slots: str = "stable"  # "stable" or "moving" (see summary_points)
+    slots: str = "stable"  # "stable", "moving", or "grid" (see summary_points)
     n_inducing: int = 20  # P: summary points per robot ("moving" slots only)
+    grid_side: int = 10  # "grid" slots: a fixed grid_side x grid_side grid
     k: int = 3  # num of sites per packet for k-limited policies (17 bytes per site)
     # Rate limit: robots only talk at the end of steps x, 2x, 3x, ... (1 = every step).
     # On the other steps nothing is sent, not even the header.
@@ -35,10 +36,12 @@ class SimConfig:
     fusion: str = "sites"
 
 
-SLOT_MODES = ("moving", "stable")
+SLOT_MODES = ("moving", "stable")  # the on-path modes mission_sweep compares
+# "grid" puts sites off the path (used by fusion_sweep), see summary_points
+ALL_SLOT_MODES = SLOT_MODES + ("grid",)
 
 
-def summary_points(gp, P, slots="moving"):
+def summary_points(gp, P, slots="moving", grid_side=10):
     """Candidate site locations in slot order (row j is slot j).
 
     Stand-in for inducing points until sparse model implemented.
@@ -49,9 +52,17 @@ def summary_points(gp, P, slots="moving"):
     - "stable": every reading the robot has taken, and slot j is reading j
       forever (P is ignored). Re-sending a slot refreshes a site at the same
       place, so replacing the cached site never loses or double-counts data.
+    - "grid": the same fixed grid_side x grid_side grid for every robot, and
+      slot j is grid point j forever. Unlike the on-path modes, most points
+      sit between readings, where the sender's posterior variance is well
+      above the noise, so deflating (removing the prior) really matters.
+      Points far from anything the robot has seen are uninformative (v = inf)
+      and never sent, so in effect it shares a grid over its explored area.
     """
     if slots == "stable":
         return gp.X
+    if slots == "grid":
+        return grid(grid_side)
     # P evenly spaced positions from 0 to N-1 (rounded down to whole numbers)
     # - np.unique(...) removes repeats, which happens early when N < P
     take = np.unique(np.linspace(0, len(gp.X) - 1, min(P, len(gp.X))).astype(int))
@@ -77,7 +88,7 @@ def expected_nlpd(mean, var, truth, noise_var):
 
 def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
     """Robot i's packet at step t: its header plus the sites cfg.policy picks."""
-    idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing, cfg.slots))
+    idx, X, y, v = make_sites(gp, summary_points(gp, cfg.n_inducing, cfg.slots, cfg.grid_side))
     cand = np.flatnonzero(np.isfinite(v))  # uninformative points are never sent
     view = SenderView(
         i=i,
@@ -137,9 +148,10 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
     sites it holds at every step (for animations).
     """
     assert cfg.policy in POLICIES, f"unknown policy {cfg.policy!r}"
-    assert cfg.slots in SLOT_MODES, f"unknown slot mode {cfg.slots!r}"
+    assert cfg.slots in ALL_SLOT_MODES, f"unknown slot mode {cfg.slots!r}"
     # Slot ids travel as uint8 (comms.SITE_BYTES), and stable slots use one per reading
     assert cfg.slots != "stable" or cfg.steps <= 256, "stable slots need steps <= 256"
+    assert cfg.slots != "grid" or cfg.grid_side**2 <= 256, "grid slots need grid_side <= 16"
     assert cfg.comm_every >= 1, "comm_every must be at least 1"
     assert cfg.fusion in ("sites", "naive"), f"unknown fusion {cfg.fusion!r}"
     # (separate) random streams for field, start positions, and sensor noise
