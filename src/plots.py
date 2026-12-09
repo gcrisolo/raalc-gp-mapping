@@ -128,15 +128,16 @@ def plot_rate_distortion(rows, slots=None):
     where more sites per packet means larger k means that shows up further to the right.
     y-axis is map error (RMSE vs true field), where lower is better.
 
-    There are two panels:
+    There are three panels:
     - Left panel (AUC): error avged. over whole mission
-    - Right panel: final step error
+    - Middle panel: final step error
+    - Right panel: final RMSE minus same-paths bound (0 means nothing lost to byte budget)
 
     Error bars are 95% confidence intervals of the mean across the 10 seeds.
 
     Two gray lines are the bounds:
     - position_only (dashed): nothing is shared (worst-case)
-    - centralized_oracle: optimal solution (best-case)
+    - centralized_oracle (dotted): talks every step (not a bound, as its paths will differ)
     """
     from src.mission_sweep import K_POLICIES, mean_ci  # local import: avoids a cycle
 
@@ -153,8 +154,11 @@ def plot_rate_distortion(rows, slots=None):
     metrics = {
         "AUC (mean RMSE over the mission)": lambda r: np.mean(r["rmse"]),
         "final RMSE": lambda r: r["rmse"][-1],
+        "final RMSE gap to same-paths bound": lambda r: (
+            r["rmse"][-1] - r["rmse_pooled"][-1]
+        ),
     }
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4), layout="constrained")
     for ax, (ylabel, metric) in zip(axes, metrics.items()):
         for n, policy in enumerate(K_POLICIES):
             ks = sorted({r["cfg"]["k"] for r in select(policy)})
@@ -173,9 +177,17 @@ def plot_rate_distortion(rows, slots=None):
         ax.errorbar(
             b, m, yerr=ci, marker="s", capsize=3, color="C3", label="full_share"
         )
-        for policy, ls in (("position_only", "--"), ("centralized_oracle", ":")):
+        # Reference lines to draw on the panel (gap panel gets black line at
+        # 0 because oracle's gap is 0 by def'n)
+        refs = [("position_only", "--", "position_only")]
+        if "gap" in ylabel:
+            # 0 means nothing is lost to the byte budget
+            ax.axhline(0, color="black", lw=0.8)
+        else:
+            refs.append(("centralized_oracle", ":", "centralized (talks every step)"))
+        for policy, ls, label in refs:
             m, _ = mean_ci([metric(r) for r in select(policy)])
-            ax.axhline(m, color="gray", ls=ls, label=policy)
+            ax.axhline(m, color="gray", ls=ls, label=label)
         ax.set(xlabel="payload bytes per robot per step", ylabel=ylabel)
     axes[0].legend(fontsize=7)
     mode = "" if slots is None else f", {slots} slots"

@@ -39,7 +39,9 @@ def configs(seeds=range(10), ks=(1, 2, 3, 5), slot_modes=SLOT_MODES):
     cfgs = []
     for slots in slot_modes:
         for seed in seeds:
-            cfgs += [SimConfig(policy=p, seed=seed, slots=slots) for p in FIXED_POLICIES]
+            cfgs += [
+                SimConfig(policy=p, seed=seed, slots=slots) for p in FIXED_POLICIES
+            ]
             cfgs += [
                 SimConfig(policy=p, k=k, seed=seed, slots=slots)
                 for p in K_POLICIES
@@ -55,6 +57,7 @@ def summarize(cfg):
         "cfg": asdict(cfg),
         "rmse": r["rmse"].tolist(),
         "nlpd": r["nlpd"].tolist(),
+        "rmse_pooled": r["rmse_pooled"].tolist(),
         "bytes_per_robot": float(r["payload_bytes"].mean() / cfg.n_robots),
     }
 
@@ -70,7 +73,11 @@ def mean_ci(x):
 
 def group_key(cfg):
     """(slots, policy, k) with k = None for policies that ignore k."""
-    return cfg["slots"], cfg["policy"], cfg["k"] if cfg["policy"] in K_POLICIES else None
+    return (
+        cfg["slots"],
+        cfg["policy"],
+        cfg["k"] if cfg["policy"] in K_POLICIES else None,
+    )
 
 
 def print_table(rows):
