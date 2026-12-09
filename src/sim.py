@@ -30,6 +30,9 @@ class SimConfig:
     test_grid: int = 50  # 50 x 50 points for RMSE
     plan_grid: int = 25  # 25 x 25 candidate goals for the planner
     seed: int = 0
+    # "sites": send deflated likelihood sites (our version)
+    # "naive": send posterior mean/var as if they were readings (counts prior twice)
+    fusion: str = "sites"
 
 
 SLOT_MODES = ("moving", "stable")
@@ -90,6 +93,10 @@ def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
     )
     pick = POLICIES[cfg.policy].select(view, cfg.k)
     send = np.sort(cand[pick])  # back to slot order
+    if cfg.fusion == "naive":
+        # Ablation to send the posterior itself to be treated as a reading
+        # by receivers
+        y, v = gp.mean(X), gp.var(X)
     return Packet(i, t, pos.copy(), idx[send], X[send], y[send], v[send])
 
 
@@ -134,6 +141,7 @@ def run(cfg: SimConfig, record: bool = False) -> dict:
     # Slot ids travel as uint8 (comms.SITE_BYTES), and stable slots use one per reading
     assert cfg.slots != "stable" or cfg.steps <= 256, "stable slots need steps <= 256"
     assert cfg.comm_every >= 1, "comm_every must be at least 1"
+    assert cfg.fusion in ("sites", "naive"), f"unknown fusion {cfg.fusion!r}"
     # (separate) random streams for field, start positions, and sensor noise
     field_rng, start_rng, noise_rng, packet_rng = [
         np.random.default_rng(s) for s in np.random.SeedSequence(cfg.seed).spawn(4)

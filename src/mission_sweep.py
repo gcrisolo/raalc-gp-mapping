@@ -144,6 +144,36 @@ def print_slot_comparison(rows):
         print(f"{policy:20} {k_str:>2} " + " ".join(f"{c:>36}" for c in cells))
 
 
+def print_policy_comparison(rows, slots):
+    """Seed-paired ALC_path vs random, ALC_path vs ALC_prior at every k.
+
+    One method/seed outperforms another method on the same seed if it has lower final RMSE.
+    %'s represent mean improvement
+    p is a two-sided Wilcoxon signed-rank test on the seed pairs.
+    """
+    by_key = {(*group_key(r["cfg"]), r["cfg"]["seed"]): r for r in rows}
+    seeds = sorted({r["cfg"]["seed"] for r in rows})
+    ks = sorted({r["cfg"]["k"] for r in rows if r["cfg"]["policy"] in K_POLICIES})
+
+    def final(policy, k):
+        return np.array([by_key[(slots, policy, k, s)]["rmse"][-1] for s in seeds])
+
+    print(
+        f"\nALC_path vs baselines, final RMSE, {slots} slots, paired over {len(seeds)} seeds"
+    )
+    for k in ks:
+        a = final("k_sites_ALC_path", k)
+        cells = []
+        for other in ("k_sites_random", "k_sites_ALC_prior"):
+            b = final(other, k)
+            p = stats.wilcoxon(a, b).pvalue
+            cells.append(
+                f"vs {other}: {(a < b).sum():2d}/{len(seeds)} wins, "
+                f"{np.mean(b - a) / np.mean(b):+.1%}, p={p:.3f}"
+            )
+        print(f"k={k}: " + " | ".join(cells))
+
+
 # Run from root dir via `python -m src.mission_sweep`
 # (make sure you did 'pixi shell' beforehand!)
 if __name__ == "__main__":
@@ -164,3 +194,4 @@ if __name__ == "__main__":
     print(f"figures/rate_distortion.png uses the default slot mode ({default!r})")
     print_table(rows)
     print_slot_comparison(rows)
+    print_policy_comparison(rows, default)
