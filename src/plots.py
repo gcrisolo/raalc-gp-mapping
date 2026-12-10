@@ -10,6 +10,17 @@ from tqdm import tqdm
 from src.fields import GPSampleField, grid
 from src.gp import ExactGP
 
+# One color (and line style) per policy, shared by every figure that compares
+# policies, so a policy looks the same on every plot and slide.
+POLICY_STYLES = {
+    "position_only": dict(color="gray", ls="--"),
+    "k_sites_random": dict(color="C0"),
+    "k_sites_ALC_prior": dict(color="C1"),
+    "k_sites_ALC_path": dict(color="C2"),
+    "full_share": dict(color="C3"),
+    "centralized_oracle": dict(color="gray", ls=":"),
+}
+
 
 def heatmap(ax, values, n, title="", cmap="viridis", vmin=None, vmax=None):
     """Draw values on an n x n grid (made by fields.grid(n)) as an image on ax."""
@@ -109,7 +120,8 @@ def plot_rmse_compare(results):
     """Team RMSE over time with one curve per mission (e.g. one per policy, same seed)."""
     fig, ax = plt.subplots(figsize=(5, 3.5), layout="constrained")
     for r in results:
-        ax.plot(r["rmse"], label=r["cfg"].policy)
+        policy = r["cfg"].policy
+        ax.plot(r["rmse"], label=policy, **POLICY_STYLES.get(policy, {}))
     cfg = results[0]["cfg"]
     ax.set(
         xlabel="step", ylabel="team RMSE", title=f"seed {cfg.seed}, {_talk_note(cfg)}"
@@ -160,7 +172,7 @@ def plot_rate_distortion(rows, slots=None):
     }
     fig, axes = plt.subplots(1, 3, figsize=(15, 4), layout="constrained")
     for ax, (ylabel, metric) in zip(axes, metrics.items()):
-        for n, policy in enumerate(K_POLICIES):
+        for policy in K_POLICIES:
             ks = sorted({r["cfg"]["k"] for r in select(policy)})
             points = []
             for k in ks:
@@ -169,13 +181,25 @@ def plot_rate_distortion(rows, slots=None):
                 points.append((b, *mean_ci([metric(r) for r in rs])))
             b, m, ci = np.array(points).T
             ax.errorbar(
-                b, m, yerr=ci, marker="o", capsize=3, color=f"C{n}", label=policy
+                b,
+                m,
+                yerr=ci,
+                marker="o",
+                capsize=3,
+                label=policy,
+                **POLICY_STYLES[policy],
             )
         rs = select("full_share")
         b = np.mean([r["bytes_per_robot"] for r in rs])
         m, ci = mean_ci([metric(r) for r in rs])
         ax.errorbar(
-            b, m, yerr=ci, marker="s", capsize=3, color="C3", label="full_share"
+            b,
+            m,
+            yerr=ci,
+            marker="s",
+            capsize=3,
+            label="full_share",
+            **POLICY_STYLES["full_share"],
         )
         # Reference lines to draw on the panel (gap panel gets black line at
         # 0 because oracle's gap is 0 by def'n)
@@ -227,7 +251,7 @@ def plot_slot_ablation(rows):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), layout="constrained")
     for ax, (ylabel, metric) in zip(axes, metrics.items()):
         for slots, style in styles.items():
-            for n, policy in enumerate(K_POLICIES):
+            for policy in K_POLICIES:
                 ks = sorted({r["cfg"]["k"] for r in select(slots, policy)})
                 points = []
                 for k in ks:
@@ -241,7 +265,7 @@ def plot_slot_ablation(rows):
                     yerr=ci,
                     marker="o",
                     capsize=3,
-                    color=f"C{n}",
+                    color=POLICY_STYLES[policy]["color"],
                     label=f"{policy} ({slots})",
                     **style,
                 )
@@ -254,7 +278,7 @@ def plot_slot_ablation(rows):
                 yerr=ci,
                 marker="s",
                 capsize=3,
-                color="C3",
+                color=POLICY_STYLES["full_share"]["color"],
                 label=f"full_share ({slots})",
                 **style,
             )
@@ -284,15 +308,10 @@ def plot_agent_sweep(rows):
     """
     from src.mission_sweep import mean_ci  # local import: avoids a cycle
 
-    styles = {
-        "position_only": dict(color="gray", ls="--"),
-        "k_sites_random": dict(color="C0"),
-        "k_sites_ALC_prior": dict(color="C1"),
-        "full_share": dict(color="C3"),
-        "centralized_oracle": dict(color="gray", ls=":"),
-        # drawn last and thicker: it overlaps full_share and the oracle
-        "k_sites_ALC_path": dict(color="C2", lw=2.2, zorder=3),
-    }
+    # ALC_path is drawn last and thicker: it overlaps full_share and the oracle
+    order = [p for p in POLICY_STYLES if p != "k_sites_ALC_path"] + ["k_sites_ALC_path"]
+    styles = {p: dict(POLICY_STYLES[p]) for p in order}
+    styles["k_sites_ALC_path"].update(lw=2.2, zorder=3)
     metrics = {
         "final RMSE": lambda r: r["rmse"][-1],
         "AUC (mean RMSE over the mission)": lambda r: np.mean(r["rmse"]),
