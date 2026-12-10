@@ -48,17 +48,28 @@ class SenderView:
 
 
 def send_none(s, k):
-    """Header only: neighbors learn where i is, nothing about the field."""
+    """Header only: neighbors learn where i is, nothing about the field.
+
+    Used by the send_none policy.
+    Also technically used by centralized_oracle, but that is only because
+    that policy "cheats" by collecting all data at every timestep.
+    """
     return np.arange(0)
 
 
 def send_all(s, k):
-    """Every informative candidate, in every packet (ignores k)."""
+    """Every informative candidate, in every packet (ignores k).
+
+    Used by the full_share policy.
+    """
     return np.arange(s.n)
 
 
 def random_k(s, k):
-    """k of the candidates, uniformly at random."""
+    """k of the candidates, uniformly at random.
+
+    Used by the k_sites_random policy.
+    """
     pick = np.arange(s.n) < k  # min(k, n) Trues, then Falses
     s.rng.shuffle(pick)
     return np.flatnonzero(pick)
@@ -66,6 +77,8 @@ def random_k(s, k):
 
 def alc_prior(s, k):
     """Greedy ALC against the prior (receiver-agnostic).
+
+    Used by the k_sites_ALC_prior policy.
 
     The k sites that most lower the variance over X_ref of a map with no data.
     Ignores what anyone already knows, so it tends to resend the same sites.
@@ -76,6 +89,8 @@ def alc_prior(s, k):
 
 def alc_path(s, k):
     """Greedy ALC against each neighbor's belief, gains summed over neighbors.
+
+    Used by the k_sites_ALC_path policy.
 
     Each belief is rebuilt from the neighbor's broadcast positions plus the
     sites it holds (neighbor_obs). Sites far from where a neighbor has been,
