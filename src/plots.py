@@ -17,6 +17,9 @@ POLICY_STYLES = {
     "k_sites_random": dict(color="C0"),
     "k_sites_ALC_prior": dict(color="C1"),
     "k_sites_ALC_path": dict(color="C2"),
+    "k_sites_evenly_spaced": dict(color="C4"),
+    "k_sites_recent_window": dict(color="C5"),
+    "k_sites_most_recent": dict(color="C6"),
     "full_share": dict(color="C3"),
     "centralized_oracle": dict(color="gray", ls=":"),
 }

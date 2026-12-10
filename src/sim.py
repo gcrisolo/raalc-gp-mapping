@@ -101,6 +101,8 @@ def make_packet(cfg, i, t, pos, gp, heard_pos, cache, sent, X_ref, rng):
         cache=cache,
         sent=sent,
         noise_var=cfg.noise_std**2,
+        slot=idx[cand],
+        comm_every=cfg.comm_every,
     )
     pick = POLICIES[cfg.policy].select(view, cfg.k)
     send = np.sort(cand[pick])  # back to slot order

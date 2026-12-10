@@ -27,10 +27,13 @@ K_POLICIES = (
     "k_sites_random",
     "k_sites_ALC_prior",
     "k_sites_ALC_path",
+    "k_sites_evenly_spaced",
+    "k_sites_recent_window",
+    "k_sites_most_recent",
 )  # but these do!
 
 
-def configs(seeds=range(10), ks=(1, 2, 3, 5), slot_modes=SLOT_MODES):
+def configs(seeds=range(10), ks=(1, 2, 3, 5, 10, 20, 30), slot_modes=SLOT_MODES):
     """Return all mission configs for a sweep.
 
     seed changes field, start position, and noise. Slot mode only changes which

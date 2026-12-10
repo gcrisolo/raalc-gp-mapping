@@ -34,6 +34,9 @@ class SenderView:
     cache: dict  # sites i has received {(sender, idx): (x, y, v)}
     sent: dict  # i's last sent site in each slot {idx: (x, v)}
     noise_var: float  # sensor noise variance (same for every robot)
+    # slot[c]: slot id of candidate c (the key s.sent uses). None = candidate c is slot c
+    slot: np.ndarray | None = None
+    comm_every: int = 1  # steps between talks, so readings taken since the last talk
 
     @property
     def n(self):
@@ -104,6 +107,59 @@ def alc_path(s, k):
     return greedy_alc(beliefs, s.v, k)
 
 
+def spread(n, m):
+    """m evenly spaced positions in 0..n-1, newest (n-1) first, oldest (0) last.
+
+    n=11, m=3 -> [10, 5, 0]. Halves round up (toward newer). Positions are
+    distinct whenever m <= n (the spacing is then at least 1).
+    """
+    if m <= 0 or n <= 0:
+        return np.zeros(0, dtype=int)
+    return np.floor(np.linspace(n - 1, 0, min(m, n)) + 0.5).astype(int)
+
+
+def evenly_spaced(s, k):
+    """k candidates evenly spaced over slot order, never resending a slot if it can.
+
+    Used by the k_sites_evenly_spaced policy.
+
+    Candidates come in slot order, which for stable slots is the order the
+    readings were taken, so this spreads the k sites along the robot's path.
+    It spaces them over the slots it has NOT sent yet: with 11 sites and slot
+    5 already sent it picks 10, 6, 0 rather than 10, 5, 0. Only when fewer
+    than k slots are unsent does it fill the packet with repeats, again
+    evenly spaced, over the slots it has sent.
+    """
+    slot = np.arange(s.n) if s.slot is None else s.slot
+    was_sent = np.array([int(a) in s.sent for a in slot], dtype=bool)
+    fresh, old = np.flatnonzero(~was_sent), np.flatnonzero(was_sent)
+    pick = fresh[spread(len(fresh), k)]
+    pick = np.concatenate([pick, old[spread(len(old), k - len(pick))]])
+    return pick
+
+
+def recent_window(s, k):
+    """k candidates evenly spaced over only the newest comm_every candidates.
+
+    Used by the k_sites_recent_window policy.
+
+    With stable slots and robots talking every comm_every steps, those are
+    exactly the readings taken since the last talk (none sent before). With
+    10 steps between talks and k = 3 it sends window positions 9, 5, 0. If
+    k >= comm_every it sends the whole window and no more.
+    """
+    start = max(0, s.n - s.comm_every)
+    return start + spread(s.n - start, k)
+
+
+def most_recent(s, k):
+    """The k newest candidates (last k in slot order).
+
+    Used by the k_sites_most_recent policy.
+    """
+    return np.arange(max(0, s.n - k), s.n)
+
+
 @dataclass(frozen=True)
 class Policy:
     select: Callable  # (SenderView, k) -> indices of the candidates to send
@@ -115,6 +171,9 @@ POLICIES = {
     "k_sites_random": Policy(random_k),
     "k_sites_ALC_prior": Policy(alc_prior),
     "k_sites_ALC_path": Policy(alc_path),
+    "k_sites_evenly_spaced": Policy(evenly_spaced),
+    "k_sites_recent_window": Policy(recent_window),
+    "k_sites_most_recent": Policy(most_recent),
     "full_share": Policy(send_all),
     "centralized_oracle": Policy(send_none, centralized=True),
 }
