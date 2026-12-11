@@ -1,6 +1,7 @@
-# cmsc818v-gp-project
+# RAALC: Receiver-Aware active learning Cohn
+> Code by Gavin Crisologo and CJ Nygard for Dr. Nirupam Roy's CMSC818V class.
 
-Decentralized multi-robot GP mapping (restricted under a per-packet byte budget).
+Decentralized multi-robot gaussian process (GP) mapping (restricted under a per-packet byte budget).
 Each robot fits a GP to its own readings and shares likelihood sites 
 (posterior / prior) so that receivers can fuse them without double counting.
 
